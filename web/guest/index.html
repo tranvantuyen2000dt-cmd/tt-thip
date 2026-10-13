@@ -1,0 +1,804 @@
+<!doctype html>
+
+<html lang="vi">
+
+<head>
+
+<meta charset="utf-8">
+
+<meta name="viewport"
+      content="width=device-width,initial-scale=1">
+
+<title>THIP - Gọi món</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{
+ margin:0;
+ font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+ background:#f5f5f6;
+ color:#17191d;
+ padding-bottom:155px
+}
+
+header{
+ background:#fff;
+ border-bottom:1px solid #e4e5e7;
+ padding:17px;
+ position:sticky;
+ top:0;
+ z-index:10
+}
+
+.logo{
+ font-size:23px;
+ font-weight:900
+}
+
+.muted{
+ color:#70757d;
+ font-size:12px
+}
+
+main{
+ max-width:720px;
+ margin:auto;
+ padding:13px
+}
+
+.card{
+ background:#fff;
+ border:1px solid #e3e5e8;
+ border-radius:14px;
+ padding:14px;
+ margin-bottom:9px
+}
+
+.product{
+ display:flex;
+ justify-content:space-between;
+ gap:12px
+}
+
+.product-name{
+ font-size:17px;
+ font-weight:850
+}
+
+.price{
+ font-weight:900;
+ margin-top:8px
+}
+
+button{
+ border:0;
+ border-radius:10px;
+ padding:10px 13px;
+ font-weight:800;
+ background:#111827;
+ color:#fff
+}
+
+button.secondary{
+ background:#eeeef0;
+ color:#17191d
+}
+
+.cart{
+ position:fixed;
+ bottom:0;
+ left:0;
+ right:0;
+ background:#fff;
+ border-top:1px solid #ddd;
+ padding:11px 14px;
+ box-shadow:0 -8px 25px rgba(0,0,0,.07);
+ z-index:20
+}
+
+.cart-inner{
+ max-width:720px;
+ margin:auto
+}
+
+.cart-row{
+ display:flex;
+ justify-content:space-between;
+ gap:10px;
+ margin-top:5px
+}
+
+.total{
+ display:flex;
+ justify-content:space-between;
+ font-size:20px;
+ font-weight:900;
+ margin-top:9px
+}
+
+.full{
+ width:100%;
+ margin-top:9px
+}
+
+.status{
+ border-radius:12px;
+ padding:12px;
+ margin-bottom:12px;
+ background:#fff4ce
+}
+
+.status.approved{
+ background:#e5f7ea
+}
+
+.status.rejected{
+ background:#ffe7e7
+}
+
+</style>
+
+</head>
+
+<body>
+
+<header>
+
+ <div id="storeName"
+      class="logo">
+  THIP
+ </div>
+
+ <div id="tableName"
+      class="muted">
+  Đang tải...
+ </div>
+
+</header>
+
+
+<main>
+
+ <div id="statusBox"
+      class="status"
+      style="display:none">
+ </div>
+
+ <div id="menu">
+  Đang tải menu...
+ </div>
+
+</main>
+
+
+<div class="cart">
+
+ <div class="cart-inner">
+
+  <div id="cartRows"
+       class="muted">
+   Chưa chọn món.
+  </div>
+
+  <div class="total">
+
+   <span>Tổng</span>
+
+   <span id="cartTotal">
+    0đ
+   </span>
+
+  </div>
+
+  <button class="full"
+          onclick="submitOrder()">
+   Gửi yêu cầu gọi món
+  </button>
+
+ </div>
+
+</div>
+
+
+<script>
+
+const qrToken=
+ location.pathname
+  .split("/")
+  .filter(Boolean)
+  .pop();
+
+let menuData=null;
+let cart=[];
+let requestToken=null;
+
+
+function money(v){
+ return Number(v||0)
+  .toLocaleString("vi-VN")
+  +"đ";
+}
+
+
+function esc(v){
+ return String(v??"")
+  .replaceAll("&","&amp;")
+  .replaceAll("<","&lt;")
+  .replaceAll(">","&gt;");
+}
+
+
+async function api(
+ url,
+ options={}
+){
+ const response=await fetch(
+  url,
+  options
+ );
+
+ let data={};
+
+ try{
+  data=await response.json();
+ }catch(e){}
+
+ if(!response.ok){
+  throw new Error(
+   data.detail
+   || `HTTP ${response.status}`
+  );
+ }
+
+ return data;
+}
+
+
+async function loadMenu(){
+
+ try{
+
+  const r=await api(
+   `/api/v1/guest/table/${encodeURIComponent(qrToken)}`
+  );
+
+  menuData=r.data;
+
+  document.getElementById(
+   "storeName"
+  ).textContent=
+   menuData.table.store_name;
+
+  document.getElementById(
+   "tableName"
+  ).textContent=
+   `${menuData.table.branch_name} • ${menuData.table.name}`;
+
+  renderMenu();
+
+ }catch(e){
+
+  document.getElementById(
+   "menu"
+  ).innerHTML=`
+   <div class="card">
+    Không mở được bàn.<br>
+    ${esc(e.message)}
+   </div>
+  `;
+ }
+}
+
+
+function renderMenu(){
+
+ const root=
+  document.getElementById(
+   "menu"
+  );
+
+ root.innerHTML="";
+
+ for(
+  const product
+  of menuData.menu
+ ){
+
+  const card=
+   document.createElement(
+    "div"
+   );
+
+  card.className=
+   "card product";
+
+  card.innerHTML=`
+   <div>
+
+    <div class="product-name">
+     ${esc(product.name)}
+    </div>
+
+    <div class="muted">
+     ${esc(product.category_name||"")}
+    </div>
+
+    <div class="price">
+     ${money(product.base_price)}
+    </div>
+
+   </div>
+
+   <div>
+    <button>Thêm</button>
+   </div>
+  `;
+
+  card.querySelector(
+   "button"
+  ).onclick=
+   ()=>chooseProduct(product);
+
+  root.appendChild(
+   card
+  );
+ }
+}
+
+
+function chooseProduct(product){
+
+ let variant=null;
+
+ if(product.variants?.length){
+
+  const text=
+   product.variants
+    .map(
+     x=>
+      `${x.id}: ${x.name} `
+      +`${Number(x.price_delta)>=0?"+":""}`
+      +money(x.price_delta)
+    )
+    .join("\n");
+
+  const answer=prompt(
+   `Chọn size:\n${text}\n\n`
+   +"Để trống nếu không chọn."
+  );
+
+  if(answer){
+
+   variant=
+    product.variants.find(
+     x=>
+      Number(x.id)
+      ===Number(answer)
+    );
+
+   if(!variant){
+    alert(
+     "Size không hợp lệ."
+    );
+
+    return;
+   }
+  }
+ }
+
+
+ const optionIds=[];
+ let optionPrice=0;
+
+
+ for(
+  const group
+  of product.option_groups||[]
+ ){
+
+  if(!group.options.length){
+   continue;
+  }
+
+  const text=
+   group.options
+    .map(
+     x=>
+      `${x.id}: ${x.name} `
+      +`${Number(x.price_delta)>=0?"+":""}`
+      +money(x.price_delta)
+    )
+    .join("\n");
+
+  const answer=
+   prompt(
+    `${group.name}\n${text}\n\n`
+    +`Nhập ID cách nhau bằng dấu phẩy.\n`
+    +`Tối thiểu ${group.min_select}, tối đa ${group.max_select}`
+   )
+   ||"";
+
+  const ids=
+   answer
+    .split(",")
+    .map(x=>x.trim())
+    .filter(Boolean)
+    .map(Number);
+
+  if(
+   ids.length
+     <Number(group.min_select)
+   ||
+   ids.length
+     >Number(group.max_select)
+  ){
+   alert(
+    `Số lựa chọn ${group.name} không hợp lệ.`
+   );
+
+   return;
+  }
+
+  for(const id of ids){
+
+   const option=
+    group.options.find(
+     x=>
+      Number(x.id)===id
+    );
+
+   if(!option){
+    alert(
+     "Topping không hợp lệ."
+    );
+
+    return;
+   }
+
+   optionIds.push(
+    option.id
+   );
+
+   optionPrice+=Number(
+    option.price_delta
+   );
+  }
+ }
+
+
+ let unitPrice=
+  Number(
+   product.base_price
+  );
+
+
+ if(variant){
+  unitPrice+=Number(
+   variant.price_delta
+  );
+ }
+
+
+ unitPrice+=optionPrice;
+
+
+ cart.push({
+  product_id:
+   product.id,
+
+  name:
+   product.name,
+
+  variant_id:
+   variant
+    ?variant.id
+    :null,
+
+  variant_name:
+   variant
+    ?variant.name
+    :null,
+
+  option_ids:
+   optionIds,
+
+  quantity:
+   1,
+
+  display_price:
+   unitPrice
+ });
+
+
+ renderCart();
+}
+
+
+function renderCart(){
+
+ const root=
+  document.getElementById(
+   "cartRows"
+  );
+
+ if(!cart.length){
+
+  root.textContent=
+   "Chưa chọn món.";
+
+  document.getElementById(
+   "cartTotal"
+  ).textContent=
+   "0đ";
+
+  return;
+ }
+
+
+ root.innerHTML="";
+
+ let total=0;
+
+
+ cart.forEach(
+  (item,index)=>{
+
+   total+=
+    item.display_price
+    *item.quantity;
+
+   const row=
+    document.createElement(
+     "div"
+    );
+
+   row.className=
+    "cart-row";
+
+   row.innerHTML=`
+    <div>
+
+     <strong>
+      ${esc(item.name)}
+     </strong>
+
+     <div class="muted">
+      ${item.variant_name
+        ?esc(item.variant_name)
+        :""
+      }
+     </div>
+
+    </div>
+
+    <div>
+
+     <button
+      class="secondary"
+      onclick="minus(${index})">
+      −
+     </button>
+
+     ${item.quantity}
+
+     <button
+      class="secondary"
+      onclick="plus(${index})">
+      +
+     </button>
+
+    </div>
+   `;
+
+   root.appendChild(
+    row
+   );
+  }
+ );
+
+
+ document.getElementById(
+  "cartTotal"
+ ).textContent=
+  money(total);
+}
+
+
+function plus(index){
+
+ cart[index].quantity++;
+
+ renderCart();
+}
+
+
+function minus(index){
+
+ cart[index].quantity--;
+
+ if(cart[index].quantity<=0){
+
+  cart.splice(
+   index,
+   1
+  );
+ }
+
+ renderCart();
+}
+
+
+async function submitOrder(){
+
+ if(!cart.length){
+
+  alert(
+   "Chưa chọn món."
+  );
+
+  return;
+ }
+
+
+ try{
+
+  const r=await api(
+   `/api/v1/guest/table/${encodeURIComponent(qrToken)}/requests`,
+   {
+    method:"POST",
+
+    headers:{
+     "Content-Type":
+      "application/json"
+    },
+
+    body:JSON.stringify({
+     request_id:
+      crypto.randomUUID(),
+
+     items:
+      cart.map(
+       x=>({
+        product_id:
+         x.product_id,
+
+        variant_id:
+         x.variant_id,
+
+        option_ids:
+         x.option_ids,
+
+        quantity:
+         x.quantity
+       })
+      )
+    })
+   }
+  );
+
+
+  requestToken=
+   r.data.public_token;
+
+  cart=[];
+
+  renderCart();
+
+
+  showStatus(
+   "PENDING",
+   "Đã gửi yêu cầu. Đang chờ nhân viên xác nhận."
+  );
+
+
+  pollStatus();
+
+ }catch(e){
+
+  alert(
+   e.message
+  );
+ }
+}
+
+
+function showStatus(
+ status,
+ message
+){
+
+ const box=
+  document.getElementById(
+   "statusBox"
+  );
+
+ box.style.display=
+  "block";
+
+ box.className=
+  "status"
+  +(status==="APPROVED"
+     ?" approved"
+     :"")
+  +(status==="REJECTED"
+     ?" rejected"
+     :"");
+
+ box.textContent=
+  message;
+}
+
+
+async function pollStatus(){
+
+ if(!requestToken){
+  return;
+ }
+
+
+ try{
+
+  const r=await api(
+   `/api/v1/guest/requests/${encodeURIComponent(requestToken)}`
+  );
+
+  const status=
+   r.data.status;
+
+
+  if(status==="PENDING"){
+
+   showStatus(
+    status,
+    "Đang chờ nhân viên xác nhận..."
+   );
+
+   setTimeout(
+    pollStatus,
+    5000
+   );
+
+   return;
+  }
+
+
+  if(status==="APPROVED"){
+
+   showStatus(
+    status,
+    "✅ Đã xác nhận. Món đã được gửi đến Bếp/Bar."
+   );
+
+   return;
+  }
+
+
+  if(status==="REJECTED"){
+
+   showStatus(
+    status,
+    "❌ Yêu cầu bị từ chối"
+    +(r.data.reject_reason
+      ?": "+r.data.reject_reason
+      :"")
+   );
+  }
+
+ }catch(e){
+
+  setTimeout(
+   pollStatus,
+   7000
+  );
+ }
+}
+
+
+loadMenu();
+
+</script>
+
+</body>
+</html>

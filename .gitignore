@@ -1,0 +1,41 @@
+# GIT_BASELINE_V1 - Trung Thong (2026-10-13)
+# --- Bi mat: KHONG BAO GIO dua vao git ---
+.env
+.env.*
+.env-*
+*.env
+.schedule-source.env
+!.env.example
+!env.example
+secrets/
+credentials.json
+*.pem
+*.key
+# --- Moi truong Python ---
+.venv*/
+venv/
+__pycache__/
+*.pyc
+# --- Du lieu / DB / anh nghiep vu ---
+data/
+receipts/
+*.db
+*.db.*
+*.sqlite*
+*.dump
+*.sql.gz
+# --- Ban backup / ban cu (van giu nguyen tren o dia) ---
+backups/
+backup/
+*.bak*
+*.backup*
+*.broken*
+*.save
+*.before-*
+rollback*/
+# --- File nen, log ---
+*.tar.gz
+*.zip
+*.log
+# --- Bo sung sau quet bi mat 2026-10-13 ---
+/print-agent/config.json
