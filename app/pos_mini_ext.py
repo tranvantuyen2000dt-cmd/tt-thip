@@ -1499,6 +1499,40 @@ def mini_kitchen_voids(branch_id: int, request: Request):
     return _run(work)
 
 
+# THIP_MINI_SERVED_V1: màn Bếp mục "Đã ra món" - món bếp đã ra trong ngày (chỉ đọc order_item_events gốc)
+@router.get(P + "/kitchen-served")
+def mini_kitchen_served(branch_id: int, request: Request):
+    from zoneinfo import ZoneInfo
+
+    def work(conn):
+        user = _auth(conn, request)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.view", branch_id=branch_id)
+        tz = conn.execute(text("SELECT COALESCE(timezone,'Asia/Ho_Chi_Minh') FROM branches WHERE id=:b"),
+                          {"b": branch_id}).scalar() or "Asia/Ho_Chi_Minh"
+        ZoneInfo(tz)  # tên múi giờ hợp lệ
+        return [dict(x) for x in conn.execute(text("""
+            SELECT DISTINCT ON (oi.id) oi.id AS order_item_id, t.name AS table_name,
+                   oi.product_name_snapshot AS product_name, oi.variant_name_snapshot AS variant_name,
+                   oi.quantity, oi.note, oi.created_at, e.created_at AS served_at,
+                   ROUND(EXTRACT(EPOCH FROM (e.created_at - oi.created_at))/60)::integer AS wait_minutes,
+                   u.full_name AS user_name
+            FROM order_item_events e
+            JOIN order_items oi ON oi.id=e.order_item_id
+            JOIN orders o ON o.id=oi.order_id
+            JOIN dining_sessions ds ON ds.id=o.dining_session_id
+            LEFT JOIN restaurant_tables t ON t.id=ds.table_id
+            JOIN products p ON p.id=oi.product_id
+            LEFT JOIN users u ON u.id=e.user_id
+            WHERE o.branch_id=:b AND e.to_status='served' AND oi.status='served'
+              AND COALESCE(p.production_station,'')<>''
+              AND e.created_at >= (date_trunc('day', now() AT TIME ZONE :tz) AT TIME ZONE :tz)
+            ORDER BY oi.id, e.created_at DESC
+        """), {"b": branch_id, "tz": tz}).mappings().all()]
+    rows = _run(work)
+    rows["data"] = sorted(rows["data"], key=lambda r: r["served_at"], reverse=True)[:300]
+    return rows
+
+
 @router.post(P + "/sessions/{session_id}/reprint")
 def mini_bill_reprint(session_id: int, request: Request):
     """Ghi 1 lần in lại; hóa đơn in ra có dòng BẢN IN LẠI lần N."""
