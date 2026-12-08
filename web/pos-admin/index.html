@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>THIP · Quản trị quán</title>
+<!-- THIP_POS_MODEL_V1: trang quản trị THIP - tạo quán theo mô hình Trà sữa / Quán nhậu, khóa/mở quán, PIN chủ quán, người quản trị.
+     API: /api/v1/webpos/sysadmin/* (app/pos_admin.py). Giao diện cùng kiểu Mini App /pos/mini. -->
+<meta name="thip-admin" content="THIP_POS_MODEL_V1">
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--tx:#1b2430;--mut:#7b8794;--ac:#e8590c;--act:#fff;--ok:#2b8a3e;--warn:#e67700;--bad:#c92a2a;--line:rgba(127,127,127,.18)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:15px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+button{font:inherit;border:0;border-radius:12px;cursor:pointer}
+input,select,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 12px;width:100%}
+.hide{display:none!important}
+.wrap{max-width:760px;margin:0 auto}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 12px 6px;border-bottom:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}
+.title{font-weight:700;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--mut);font-size:12.5px}
+.tabs{display:flex;gap:6px;margin-top:8px}
+.tabs button{flex:1;padding:8px 4px;background:var(--card);color:var(--tx)}
+.tabs button.on{background:var(--ac);color:var(--act);font-weight:600}
+main{padding:12px 12px 80px}
+.big{width:100%;padding:13px;background:var(--ac);color:var(--act);font-weight:700;font-size:16px}
+.ghost{padding:9px 12px;background:transparent;color:var(--ac);border:1px solid var(--ac)}
+.danger{color:var(--bad);border-color:var(--bad)}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px}
+.kpi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.kpi div{background:var(--card);border-radius:12px;padding:10px;font-size:12.5px;color:var(--mut)}
+.kpi b{display:block;font-size:18px;color:var(--tx)}
+.sheet{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center}
+.sheet>div{background:var(--bg);width:100%;max-width:760px;border-radius:18px 18px 0 0;padding:16px 14px calc(16px + env(safe-area-inset-bottom));max-height:92vh;overflow:auto}
+.seg{display:flex;gap:8px;margin:6px 0}
+.seg button{flex:1;padding:11px 6px;background:var(--card);color:var(--tx);border:2px solid transparent}
+.seg button.on{border-color:var(--ac);font-weight:700}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:50;background:#222;color:#fff;padding:10px 14px;border-radius:10px;max-width:90vw;font-size:14px}
+.toast.err{background:var(--bad)}
+label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+.tag{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:9px;background:#f1f3f5;color:var(--mut);margin:2px 4px 0 0}
+.tag.tea{background:#fff0f6;color:#a61e4d}.tag.pub{background:#fff4e6;color:#d9480f}.tag.lock{background:#fff0f0;color:var(--bad);font-weight:700}
+.st{cursor:pointer;display:flex;gap:12px;align-items:center}.st.off{opacity:.6}
+.slogo{width:46px;height:46px;border-radius:11px;object-fit:contain;background:#f1f3f5;flex:none}
+.model{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0}
+.model button{background:var(--card);color:var(--tx);border:2px solid var(--line);padding:16px 8px;text-align:center}
+.model button b{display:block;font-size:30px;line-height:1.2}
+.model button.on{border-color:var(--ac);background:#fff4e6;font-weight:700}
+.codes{background:#f8f9fa;border-radius:10px;padding:10px;font-size:13px;margin-top:6px;line-height:1.6}
+.codes code{font-weight:700;font-size:14px}
+.hdout{flex:none;padding:4px 8px;line-height:1.1;display:flex;flex-direction:column;align-items:center;font-size:18px;color:var(--bad)}
+.hdout small{font-size:10px;color:var(--mut)}
+pre.hand{white-space:pre-wrap;font:inherit;background:#f8f9fa;border-radius:10px;padding:12px;margin:8px 0}
+.loading{opacity:.6;pointer-events:none}
+.login{max-width:380px;margin:12vh auto;padding:0 16px}
+</style>
+</head>
+<body>
+<div id="login" class="login hide">
+ <div class="card"><div class="title" style="font-size:20px">THIP · Quản trị quán</div>
+  <div class="sub" style="margin:4px 0 8px">Chỉ dành cho người quản trị THIP</div>
+  <label class="f">Mã đăng nhập / SĐT</label><input id="l-id" autocomplete="username">
+  <label class="f">PIN</label><input id="l-pin" type="password" inputmode="numeric" autocomplete="current-password">
+  <div style="height:12px"></div><button class="big" id="l-btn">Đăng nhập</button></div>
+</div>
+<div id="app" class="hide">
+ <header><div class="wrap">
+  <div class="row"><div class="grow"><div class="title">🛠 Quản trị quán THIP</div><div class="sub" id="h-sub"></div></div>
+   <button id="hd-out" class="ghost hdout" title="Đăng xuất">⏻<small>Đăng xuất</small></button></div>
+  <div class="tabs"><button data-t="stores" class="on">🏪 Quán</button><button data-t="admins">👤 Người quản trị</button></div>
+ </div></header>
+ <main class="wrap" id="main"></main>
+</div>
+<div id="sheet" class="sheet hide"><div id="sheet-in"></div></div>
+<script>
+const CLIENT="web-pos-v1", A="/api/v1/webpos/sysadmin";
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=n=>Math.round(Number(n||0)).toLocaleString("vi-VN")+"đ";
+const fold=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[đĐ]/g,"d").toLowerCase();
+const dt=t=>t?new Date(t).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"}):"—";
+const MODEL={TEA:["🧋","Trà sữa","tea"],PUB:["🍺","Quán nhậu","pub"]};
+const DEF={TEA:{pay:"before",tables:0},PUB:{pay:"after",tables:30}};
+const PAY={before:"Thu tiền trước",after:"Thu tiền sau"};
+const S={tab:"stores",me:null,stores:[],q:""};
+function toast(m,e){ $$(".toast").forEach(x=>x.remove()); const d=document.createElement("div"); d.className="toast"+(e?" err":""); d.textContent=m; document.body.appendChild(d); setTimeout(()=>d.remove(),e?3800:2000); }
+async function api(url,opt={}){
+ const o={credentials:"include",...opt,headers:{...(opt.headers||{})}};
+ if(o.method&&o.method!=="GET"){ o.headers["X-THIP-Client"]=CLIENT; if(o.body!==undefined){ o.headers["Content-Type"]="application/json"; o.body=JSON.stringify(o.body); } }
+ const r=await fetch(url,o); let d={}; try{ d=await r.json(); }catch(e){}
+ if(r.status===401&&!url.includes("web-auth/login")){ showLogin(); throw new Error("Hết phiên đăng nhập"); }
+ if(!r.ok) throw new Error(typeof d.detail==="string"?d.detail:`Lỗi ${r.status}`);
+ return d;
+}
+const post=(u,b)=>api(u,{method:"POST",body:b||{}}), patch=(u,b)=>api(u,{method:"PATCH",body:b||{}});
+function sheet(h){ $("#sheet-in").innerHTML=h; $("#sheet").classList.remove("hide"); }
+function closeSheet(){ $("#sheet").classList.add("hide"); $("#sheet-in").innerHTML=""; }
+$("#sheet").onclick=e=>{ if(e.target.id==="sheet") closeSheet(); };
+async function busy(btn,fn){ btn.classList.add("loading"); try{ await fn(); }catch(e){ toast(e.message,1); } finally{ btn.classList.remove("loading"); } }
+
+/* ---------- đăng nhập ---------- */
+function showLogin(){ $("#app").classList.add("hide"); $("#login").classList.remove("hide"); $("#l-id").value=localStorage.getItem("pa_id")||""; }
+$("#l-btn").onclick=()=>busy($("#l-btn"),async()=>{
+ const id=$("#l-id").value.trim(), pin=$("#l-pin").value.trim(); if(!id||!pin) throw new Error("Nhập mã và PIN");
+ await post("/api/v1/web-auth/login",{identifier:id,pin}); localStorage.setItem("pa_id",id); $("#l-pin").value=""; await boot();
+});
+$("#l-pin").onkeydown=e=>{ if(e.key==="Enter") $("#l-btn").click(); };
+async function logout(){ if(!confirm(`Đăng xuất tài khoản ${(S.me&&S.me.full_name)||""}?`)) return;
+ try{ await post("/api/v1/web-auth/logout"); }catch(e){} closeSheet(); showLogin(); }
+$("#hd-out").onclick=logout;
+async function boot(){
+ const d=await api("/api/v1/web-auth/me"); S.me=d.user;
+ try{ await api(A+"/me"); }catch(e){ toast(e.message,1); try{ await post("/api/v1/web-auth/logout"); }catch(x){} return showLogin(); }
+ $("#login").classList.add("hide"); $("#app").classList.remove("hide");
+ $("#h-sub").textContent=`${S.me.full_name||""} · ${S.me.employee_code||""}`; show();
+}
+$$(".tabs button").forEach(b=>b.onclick=()=>{ S.tab=b.dataset.t; show(); });
+function show(){ $$(".tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.tab)); return S.tab==="admins"?showAdmins():showStores(); }
+
+/* ---------- danh sách quán ---------- */
+async function showStores(){
+ try{ S.stores=(await api(A+"/stores")).data||[]; }catch(e){ return toast(e.message,1); }
+ const act=S.stores.filter(s=>s.status==="active");
+ $("#main").innerHTML=`<div class="kpi"><div>Quán đang chạy<b>${act.length}/${S.stores.length}</b></div>
+   <div>Bill hôm nay<b>${S.stores.reduce((a,s)=>a+Number(s.today_bills||0),0)}</b></div>
+   <div>Doanh thu hôm nay<b>${money(S.stores.reduce((a,s)=>a+Number(s.today_sales||0),0))}</b></div></div>
+  <button class="big" id="new-store">＋ Tạo quán mới</button><div style="height:10px"></div>
+  <input id="st-q" placeholder="🔎 Tìm theo tên hoặc mã quán" value="${esc(S.q)}" style="margin-bottom:10px">
+  <div id="st-list"></div>`;
+ $("#new-store").onclick=()=>createSheet();
+ $("#st-q").oninput=e=>{ S.q=e.target.value; drawList(); }; drawList();
+}
+function drawList(){
+ const q=fold(S.q), list=S.stores.filter(s=>!q||fold(s.name+" "+s.code).includes(q));
+ $("#st-list").innerHTML=list.map(s=>{ const m=MODEL[s.business_model];
+  return `<div class="card st ${s.status==="active"?"":"off"}" data-s="${s.id}"><img class="slogo" src="/api/v1/guest/logo/branch/${s.branch_id}.png" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'slogo',textContent:'${m?m[0]:"🏪"}',style:'display:flex;align-items:center;justify-content:center;font-size:26px'}))" alt="">
+  <div class="grow"><div class="row"><b class="grow">${esc(s.name)}</b><span class="sub">${esc(s.code)}</span></div>
+   <div>${m?`<span class="tag ${m[2]}">${m[0]} ${m[1]}</span>`:`<span class="tag">Chưa chọn mô hình</span>`}<span class="tag">${PAY[s.pay_mode]||""}</span>${s.status==="active"?"":'<span class="tag lock">ĐANG KHÓA</span>'}</div>
+   <div class="sub" style="margin-top:4px">Hôm nay ${money(s.today_sales)} · ${s.today_bills} bill · ${s.tables} bàn · ${s.products} món · ${s.staff} tài khoản · bán gần nhất ${dt(s.last_order_at)}</div></div></div>`; }).join("")
+  ||`<div class="card sub" style="text-align:center">Không có quán khớp</div>`;
+ $$("[data-s]").forEach(c=>c.onclick=()=>storeSheet(S.stores.find(s=>s.id===Number(c.dataset.s))));
+}
+
+/* ---------- tạo quán ---------- */
+function codeFrom(name){ return fold(name).replace(/^(quan|tiem|cua hang|tra sua|cafe|ca phe)\s+/,"").replace(/[^a-z0-9]/g,"").toUpperCase().replace(/^[0-9]+/,"").slice(0,12); }
+function createSheet(){
+ const f={model:"",pay:"",tables:"",codeTouched:false};
+ sheet(`<div class="row"><div class="title grow">Tạo quán mới</div><button class="ghost" id="x">Đóng</button></div>
+  <label class="f">1. Mô hình</label><div class="model" id="c-model">
+   <button data-m="TEA"><b>🧋</b>TRÀ SỮA<div class="sub">bán quầy, size, topping, quầy pha</div></button>
+   <button data-m="PUB"><b>🍺</b>QUÁN NHẬU<div class="sub">theo bàn, gọi nhiều lượt, bếp</div></button></div>
+  <label class="f">2. Tên quán</label><input id="c-name" placeholder="VD Quán ốc Minh">
+  <label class="f">3. Mã quán (dùng làm mã đăng nhập)</label><input id="c-code" placeholder="VD OCMINH" style="text-transform:uppercase" maxlength="12">
+  <div class="codes" id="c-codes"></div>
+  <label class="f">4. Thu tiền</label><div class="seg" id="c-pay"><button data-p="before">Thu trước (trả rồi mới làm)</button><button data-p="after">Thu sau (ăn xong tính)</button></div>
+  <label class="f">5. Số bàn</label><input id="c-tables" type="number" inputmode="numeric" min="0" max="200">
+  <label class="f">Địa chỉ</label><input id="c-addr">
+  <label class="f">SĐT quán</label><input id="c-phone" inputmode="tel">
+  <div class="card" style="margin-top:12px"><b>6. Tài khoản chủ quán</b>
+   <label class="f">Họ tên chủ quán</label><input id="c-owner">
+   <label class="f">SĐT chủ quán (không bắt buộc, đăng nhập được bằng số này)</label><input id="c-ophone" inputmode="tel">
+   <label class="f">PIN (6–12 số)</label><input id="c-pin" inputmode="numeric" maxlength="12"></div>
+  <div class="sub">Quán mới không có menu: chủ quán tự thêm món, bàn, nhân viên, logo, ngân hàng trong Mini App → Quản lý.</div>
+  <div style="height:10px"></div><button class="big" id="c-go">Tạo quán</button>`);
+ const draw=()=>{ $$("#c-model button").forEach(b=>b.classList.toggle("on",b.dataset.m===f.model)); $$("#c-pay button").forEach(b=>b.classList.toggle("on",b.dataset.p===f.pay));
+  const c=$("#c-code").value.toUpperCase().replace(/[^A-Z0-9]/g,"");
+  $("#c-codes").innerHTML=c?`Mã đăng nhập: chủ quán <code>${esc(c)}</code> · bếp <code>${esc(c)}B01</code> · thu ngân <code>${esc(c)}TN01</code> · phục vụ <code>${esc(c)}PV01</code>`:`Nhập tên quán, mã tự gợi ý.`; };
+ $("#x").onclick=closeSheet;
+ $$("#c-model button").forEach(b=>b.onclick=()=>{ f.model=b.dataset.m; f.pay=DEF[f.model].pay; $("#c-tables").value=DEF[f.model].tables; draw(); });
+ $$("#c-pay button").forEach(b=>b.onclick=()=>{ f.pay=b.dataset.p; draw(); });
+ $("#c-name").oninput=()=>{ if(!f.codeTouched){ $("#c-code").value=codeFrom($("#c-name").value); } draw(); };
+ $("#c-code").oninput=()=>{ f.codeTouched=true; $("#c-code").value=$("#c-code").value.toUpperCase().replace(/[^A-Z0-9]/g,""); draw(); };
+ draw();
+ $("#c-go").onclick=()=>busy($("#c-go"),async()=>{
+  if(!f.model) throw new Error("Chọn mô hình Trà sữa hoặc Quán nhậu");
+  const b={business_model:f.model,pay_mode:f.pay,name:$("#c-name").value,code:$("#c-code").value,tables:Number($("#c-tables").value||0),
+   address:$("#c-addr").value,phone:$("#c-phone").value,owner_name:$("#c-owner").value,owner_phone:$("#c-ophone").value,pin:$("#c-pin").value.trim()};
+  if(!/^\d{6,12}$/.test(b.pin)) throw new Error("PIN 6–12 chữ số");
+  if(!confirm(`Tạo ${MODEL[f.model][1].toUpperCase()} "${b.name}" mã ${b.code}, ${b.tables} bàn, ${PAY[f.pay].toLowerCase()}?`)) return;
+  const r=(await post(A+"/stores",b)).data; handover(r, b.pin); show();
+ });
+}
+function handText(r,pin){ return `🏪 ${r.name} (${MODEL[r.business_model][1]})
+Mở app: ${location.origin}/pos/mini
+Mã đăng nhập chủ quán: ${r.owner_code}${pin?`\nPIN: ${pin}`:""}
+Nhân viên tạo trong app → Quản lý → Nhân viên, mã sẽ là ${r.owner_code}B01 (bếp), ${r.owner_code}TN01 (thu ngân), ${r.owner_code}PV01 (phục vụ).`; }
+function handover(r,pin){
+ sheet(`<div class="title">✅ Đã tạo quán</div><pre class="hand" id="h-txt">${esc(handText(r,pin))}</pre>
+  <div class="sub">Gửi nội dung này cho chủ quán. PIN chỉ hiện lần này.</div><div style="height:10px"></div>
+  <div class="row"><button class="big grow" id="h-copy">📋 Sao chép</button><button class="ghost" id="h-x">Xong</button></div>`);
+ $("#h-copy").onclick=async()=>{ try{ await navigator.clipboard.writeText($("#h-txt").textContent); toast("Đã sao chép"); }catch(e){ toast("Không sao chép được, bôi đen để chép",1); } };
+ $("#h-x").onclick=closeSheet;
+}
+
+/* ---------- chi tiết quán ---------- */
+function storeSheet(s){
+ const f={model:s.business_model||"",pay:s.pay_mode};
+ sheet(`<div class="row"><div class="grow"><div class="title">${esc(s.name)}</div><div class="sub">${esc(s.code)} · chủ quán ${esc(s.owner_name||"—")} · tạo ${dt(s.created_at)}</div></div><button class="ghost" id="x">Đóng</button></div>
+  <label class="f">Mô hình</label><div class="seg" id="e-model"><button data-m="TEA">🧋 Trà sữa</button><button data-m="PUB">🍺 Quán nhậu</button></div>
+  <label class="f">Thu tiền</label><div class="seg" id="e-pay"><button data-p="before">Thu trước</button><button data-p="after">Thu sau</button></div>
+  <label class="f">Tên quán</label><input id="e-name" value="${esc(s.name)}">
+  <label class="f">Địa chỉ</label><input id="e-addr" value="${esc(s.address||"")}">
+  <label class="f">SĐT quán</label><input id="e-phone" value="${esc(s.contact_phone||"")}" inputmode="tel">
+  <div style="height:10px"></div><button class="big" id="e-save">Lưu thay đổi</button>
+  <div class="card" style="margin-top:12px"><b>Chủ quán ${esc(s.code)}</b><div class="sub">Quên PIN: đặt PIN mới, chủ quán bị đăng xuất khỏi mọi máy.</div>
+   <div class="row" style="margin-top:8px"><input id="e-pin" inputmode="numeric" placeholder="PIN mới 6–12 số" maxlength="12"><button class="ghost" id="e-pin-go" style="flex:none">Đặt PIN</button></div></div>
+  <div class="row"><a class="ghost grow" style="text-align:center;text-decoration:none;border-radius:12px" href="/pos/mini" target="_blank">📱 Mở Mini App</a>
+   <button class="ghost grow ${s.status==="active"?"danger":""}" id="e-lock">${s.status==="active"?"🔒 Khóa quán":"🔓 Mở lại quán"}</button></div>
+  <div class="card" style="margin-top:12px"><b>Nhật ký</b><div id="e-log" class="sub">Đang tải…</div></div>`);
+ const draw=()=>{ $$("#e-model button").forEach(b=>b.classList.toggle("on",b.dataset.m===f.model)); $$("#e-pay button").forEach(b=>b.classList.toggle("on",b.dataset.p===f.pay)); };
+ $$("#e-model button").forEach(b=>b.onclick=()=>{ f.model=b.dataset.m; draw(); });
+ $$("#e-pay button").forEach(b=>b.onclick=()=>{ f.pay=b.dataset.p; draw(); }); draw();
+ $("#x").onclick=closeSheet;
+ $("#e-save").onclick=()=>busy($("#e-save"),async()=>{
+  const b={name:$("#e-name").value,address:$("#e-addr").value,phone:$("#e-phone").value,pay_mode:f.pay}; if(f.model) b.business_model=f.model;
+  await patch(`${A}/stores/${s.id}`,b); toast("Đã lưu"); closeSheet(); show(); });
+ $("#e-pin-go").onclick=()=>busy($("#e-pin-go"),async()=>{ const pin=$("#e-pin").value.trim();
+  if(!/^\d{6,12}$/.test(pin)) throw new Error("PIN 6–12 chữ số");
+  if(!confirm(`Đặt PIN mới cho chủ quán ${s.code}?`)) return;
+  await post(`${A}/stores/${s.id}/owner-pin`,{pin}); toast("Đã đặt PIN mới"); $("#e-pin").value=""; });
+ $("#e-lock").onclick=()=>busy($("#e-lock"),async()=>{ const lock=s.status==="active";
+  if(!confirm(lock?`KHÓA quán ${s.name}? Mọi tài khoản của quán bị đăng xuất và không đăng nhập được.`:`Mở lại quán ${s.name}?`)) return;
+  const r=(await post(`${A}/stores/${s.id}/status`,{active:!lock})).data; toast(lock?`Đã khóa ${r.users} tài khoản`:`Đã mở lại ${r.users} tài khoản`); closeSheet(); show(); });
+ const ACT={STORE_CREATE:"Tạo quán",STORE_EDIT:"Sửa thông tin",STORE_LOCK:"Khóa quán",STORE_UNLOCK:"Mở lại quán",OWNER_PIN:"Đặt PIN chủ quán"};
+ api(`${A}/stores/${s.id}/log`).then(d=>{ const el=$("#e-log"); if(el) el.innerHTML=(d.data||[]).map(l=>`<div>${dt(l.created_at)} · ${ACT[l.action]||esc(l.action)} · ${esc(l.user_name||"")}</div>`).join("")||"Chưa có"; }).catch(()=>{});
+}
+
+/* ---------- người quản trị ---------- */
+async function showAdmins(){
+ let list=[]; try{ list=(await api(A+"/admins")).data||[]; }catch(e){ return toast(e.message,1); }
+ $("#main").innerHTML=`<button class="big" id="ad-new">＋ Thêm người quản trị</button><div style="height:10px"></div>
+  <div class="sub" style="margin-bottom:8px">Người quản trị vào được trang này: tạo / sửa / khóa quán, đặt PIN chủ quán. Không bán hàng được.</div>
+  ${list.map(u=>`<div class="card ${u.status==="active"?"":"st off"}"><div class="row"><div class="grow"><b>${esc(u.full_name)}</b>${u.me?' <span class="tag">bạn</span>':""}
+   <div class="sub">${esc(u.employee_code||"")}${u.phone?" · "+esc(u.phone):""} · ${u.roles.includes("OWNER")?"Chủ hệ thống":"Quản trị THIP"}${u.status==="active"?"":" · ĐANG KHÓA"}</div></div>
+   ${!u.me&&!u.roles.includes("OWNER")?`${u.status==="active"?`<button class="ghost" data-pin="${u.user_id}">PIN</button>`:""}<button class="ghost ${u.status==="active"?"danger":""}" data-lk="${u.user_id}" data-a="${u.status!=="active"}">${u.status==="active"?"Khóa":"Mở"}</button>`:""}</div></div>`).join("")}`;
+ $("#ad-new").onclick=()=>{
+  sheet(`<div class="title">Thêm người quản trị</div><label class="f">Họ tên</label><input id="a-n"><label class="f">SĐT (không bắt buộc)</label><input id="a-p" inputmode="tel">
+   <label class="f">PIN (6–12 số)</label><input id="a-pin" inputmode="numeric" maxlength="12"><div style="height:10px"></div><button class="big" id="a-go">Tạo</button>`);
+  $("#a-go").onclick=()=>busy($("#a-go"),async()=>{ const pin=$("#a-pin").value.trim(); if(!/^\d{6,12}$/.test(pin)) throw new Error("PIN 6–12 chữ số");
+   const r=(await post(A+"/admins",{full_name:$("#a-n").value,phone:$("#a-p").value,pin})).data;
+   sheet(`<div class="title">✅ Đã thêm ${esc(r.full_name)}</div><pre class="hand">Trang quản trị: ${location.origin}/pos/admin\nMã đăng nhập: ${esc(r.employee_code)}\nPIN: ${esc(pin)}</pre><button class="big" id="a-ok">Xong</button>`);
+   $("#a-ok").onclick=()=>{ closeSheet(); show(); }; });
+ };
+ $$("[data-pin]").forEach(b=>b.onclick=()=>{ const pin=prompt("PIN mới (6–12 số)"); if(pin===null) return;
+  busy(b,async()=>{ if(!/^\d{6,12}$/.test(pin.trim())) throw new Error("PIN 6–12 chữ số"); await post(`${A}/admins/${b.dataset.pin}/pin`,{pin:pin.trim()}); toast("Đã đặt PIN mới"); }); });
+ $$("[data-lk]").forEach(b=>b.onclick=()=>{ const on=b.dataset.a==="true"; if(!confirm(on?"Mở lại người quản trị này?":"Khóa người quản trị này?")) return;
+  busy(b,async()=>{ await post(`${A}/admins/${b.dataset.lk}/status`,{active:on}); show(); }); });
+}
+
+api("/api/v1/web-auth/me").then(()=>boot()).catch(()=>showLogin());
+</script>
+</body>
+</html>

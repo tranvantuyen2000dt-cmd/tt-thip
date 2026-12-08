@@ -1827,6 +1827,13 @@ def create_product(
             "Giá món không được âm."
         )
 
+    # THIP_CAT_GUARD_V1: nhóm món phải thuộc đúng cửa hàng của chi nhánh
+    if category_id is not None and not conn.execute(
+        text("SELECT EXISTS(SELECT 1 FROM categories WHERE id=:c AND store_id=:s)"),
+        {"c": category_id, "s": branch["store_id"]},
+    ).scalar():
+        raise ValueError("Nhóm món không thuộc quán này.")
+
     product_id = conn.execute(
         text("""
             INSERT INTO products (

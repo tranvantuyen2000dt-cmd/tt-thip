@@ -32,6 +32,19 @@ router = APIRouter()
 P = "/api/v1/webpos/mini"
 POS_SOURCE = "POS_V1"
 STAFF_ROLES = {"CASHIER": "Thu ngân", "STAFF": "Phục vụ", "KITCHEN": "Bếp"}  # THIP_MINI_KITCHEN_V1: thêm Bếp
+ROLE_SUFFIX = {"CASHIER": "TN", "STAFF": "PV", "KITCHEN": "B"}  # THIP_POS_MODEL_V1
+
+
+def next_staff_code(conn, org_id, prefix):
+    """THIP_POS_MODEL_V1: mã đăng nhập kế tiếp prefix01, prefix02... (bỏ qua số đã dùng, không phân biệt hoa thường)."""
+    used = set(conn.execute(
+        text("SELECT upper(employee_code) FROM employees WHERE organization_id=:o AND upper(employee_code) LIKE :p"),
+        {"o": org_id, "p": prefix.upper() + "%"},
+    ).scalars().all())
+    n = 1
+    while f"{prefix}{n:02d}".upper() in used:
+        n += 1
+    return f"{prefix}{n:02d}"
 
 
 # ---------------------------------------------------------------- helpers
@@ -624,18 +637,15 @@ def mini_staff_create(payload: StaffCreate, request: Request):
         if role not in STAFF_ROLES:
             raise ValueError("Vai trò chỉ được Thu ngân, Phục vụ hoặc Bếp.")
         phone = (payload.phone or "").strip() or None
+        if phone and conn.execute(text("SELECT EXISTS(SELECT 1 FROM users WHERE phone=:p AND status='active')"), {"p": phone}).scalar():
+            raise ValueError(f"Số {phone} đã dùng cho tài khoản khác (đăng nhập bằng số điện thoại sẽ bị nhầm).")
         br = conn.execute(
-            text("SELECT b.code, s.organization_id FROM branches b JOIN stores s ON s.id=b.store_id WHERE b.id=:b"),
+            text("SELECT b.code, s.code AS store_code, s.organization_id FROM branches b JOIN stores s ON s.id=b.store_id WHERE b.id=:b"),
             {"b": payload.branch_id},
         ).mappings().one()
-        prefix = re.sub(r"[^A-Z0-9]", "", (br["code"] or "CN").upper()) + "-NV"
-        n = conn.execute(
-            text("SELECT COUNT(*) FROM employees WHERE employee_code LIKE :p"), {"p": prefix + "%"}
-        ).scalar() + 1
-        while conn.execute(text("SELECT EXISTS(SELECT 1 FROM employees WHERE employee_code=:c)"),
-                           {"c": f"{prefix}{n:02d}"}).scalar():
-            n += 1
-        code = f"{prefix}{n:02d}"
+        # THIP_POS_MODEL_V1: mã = mã quán + B (bếp) / TN (thu ngân) / PV (phục vụ) + số, VD OCMINHB01, OCMINHTN01
+        base = re.sub(r"[^A-Z0-9]", "", (br["store_code"] or br["code"] or "CN").upper())
+        code = next_staff_code(conn, br["organization_id"], base + ROLE_SUFFIX[role])
         uid = conn.execute(
             text("INSERT INTO users(organization_id,full_name,phone,status) VALUES(:o,:n,:ph,'active') RETURNING id"),
             {"o": br["organization_id"], "n": name, "ph": phone},
