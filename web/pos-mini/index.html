@@ -13,6 +13,21 @@
 <!-- THIP_POS_MINI_V5: ảnh món, tìm món không dấu, nhóm Bán chạy, sắp xếp món/nhóm, bấm giữ nhập số lượng,
      món theo cân / thời giá, kho bia-nước (nhập, kiểm, báo sắp hết, không chặn bán), báo cáo cuối ngày qua Telegram -->
 <meta name="thip-mini" content="THIP_POS_MINI_V5"><!-- THIP_PUBLIC_PATH_FIX_V1 -->
+<!-- THIP_MINI_APPICON_V1: biểu tượng + tên khi "Thêm vào màn hình chính" lấy theo logo/tên quán của chi nhánh đã đăng nhập -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="THIP POS">
+<script>
+function pmAppIcon(b){ if(!b) return; const v=localStorage.getItem("pm_logo_v")||"1";
+ const set=(rel,href,type)=>{ let l=document.querySelector('link[rel="'+rel+'"]');
+  if(!l){ l=document.createElement("link"); l.rel=rel; document.head.appendChild(l); } if(type) l.type=type; l.href=href; };
+ set("manifest",`/api/v1/guest/mini-manifest/${b}.json?v=${v}`);
+ set("apple-touch-icon",`/api/v1/guest/app-icon/branch/${b}/180.png?v=${v}`);
+ set("icon",`/api/v1/guest/app-icon/branch/${b}/192.png?v=${v}`,"image/png");
+ fetch(`/api/v1/guest/mini-manifest/${b}.json?v=${v}`).then(r=>r.json()).then(m=>{ if(m&&m.name){ document.title=m.name;
+  document.querySelector('meta[name="apple-mobile-web-app-title"]').content=m.name; } }).catch(()=>{}); }
+pmAppIcon(Number(localStorage.getItem("pm_branch")));
+</script>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
@@ -286,7 +301,7 @@ async function loadBranch(){
  S.menu=(m.data||[]).slice(); S.shift=sh.data && sh.data.status==="OPEN"? sh.data : null; S.choices={};
  S.kitchenOn=!!(kc.data && kc.data.enabled && (kc.data.stations||[]).some(x=>x.code===KITCHEN && x.is_active));
  S.bank=bk.data; S.kcfg=kc.data;
- localStorage.setItem("pm_branch",B()); showLogo($("#h-logo"), B());
+ localStorage.setItem("pm_branch",B()); showLogo($("#h-logo"), B()); pmAppIcon(B());
  await loadMeta(); S.q="";
  S.cat=menuCats()[0]||null;
  S.tab="tables"; await pollGuest(); await showTables();
@@ -1163,12 +1178,12 @@ async function renderSettings(seg){
    const r=await fetch("/api/v1/webpos/mini/logo",{method:"POST",credentials:"include",headers:{"X-THIP-Client":CLIENT},body:fd});
    let d={}; try{ d=await r.json(); }catch(x){}
    if(!r.ok) throw new Error(typeof d.detail==="string"? d.detail : `Lỗi ${r.status}`);
-   localStorage.setItem("pm_logo_v",Date.now()); li.src=logoUrl(B()); showLogo($("#h-logo"),B()); haptic("ok"); toast("Đã cài logo");
+   localStorage.setItem("pm_logo_v",Date.now()); li.src=logoUrl(B()); showLogo($("#h-logo"),B()); pmAppIcon(B()); haptic("ok"); toast("Đã cài logo");
   }catch(er){ toast(er.message,1); }
   finally{ $("#lg-up").classList.remove("loading"); }
  };
  $("#lg-del").onclick=async()=>{ if(!confirm("Xóa logo quán?")) return;
-  try{ await post("/api/v1/webpos/mini/logo/remove",{branch_id:B()}); localStorage.setItem("pm_logo_v",Date.now()); li.src=logoUrl(B()); $("#h-logo").classList.add("hide"); toast("Đã xóa logo"); }catch(er){ toast(er.message,1); } };
+  try{ await post("/api/v1/webpos/mini/logo/remove",{branch_id:B()}); localStorage.setItem("pm_logo_v",Date.now()); li.src=logoUrl(B()); $("#h-logo").classList.add("hide"); pmAppIcon(B()); toast("Đã xóa logo"); }catch(er){ toast(er.message,1); } };
  $("#st-bank").onchange=e=>$("#st-bin").classList.toggle("hide",e.target.value!=="other");
  $("#st-save").onclick=async()=>{
   const sel=$("#st-bank").value, bin=sel==="other"? $("#st-bin").value.trim() : sel;

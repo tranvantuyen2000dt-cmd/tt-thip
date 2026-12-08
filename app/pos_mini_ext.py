@@ -514,6 +514,50 @@ def public_logo_table(qr_token: str):
     return _logo_response(sid)
 
 
+# THIP_MINI_APPICON_V1: biểu tượng "thêm vào màn hình chính" = logo quán (vuông, nền trắng) + manifest tên quán
+APPICON_SIZES = (180, 192, 512)
+
+
+def _branch_store(branch_id):
+    with engine.begin() as conn:
+        return conn.execute(
+            text("SELECT b.store_id, s.name AS store_name, b.name AS branch_name FROM branches b "
+                 "JOIN stores s ON s.id=b.store_id WHERE b.id=:b"), {"b": branch_id}).mappings().first()
+
+
+@router.get("/api/v1/guest/app-icon/branch/{branch_id}/{size}.png")
+def public_app_icon(branch_id: int, size: int):
+    if size not in APPICON_SIZES:
+        return Response(status_code=404)
+    r = _branch_store(branch_id)
+    f = _logo_path(r["store_id"]) if r else None
+    if not f or not f.is_file():
+        return Response(status_code=404, headers={"Cache-Control": "no-cache"})
+    from PIL import Image
+    im = Image.open(f).convert("RGBA")
+    inner = int(size * 0.82)
+    im.thumbnail((inner, inner))
+    bg = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+    bg.alpha_composite(im, ((size - im.width) // 2, (size - im.height) // 2))
+    buf = io.BytesIO(); bg.convert("RGB").save(buf, "PNG", optimize=True)
+    return Response(content=buf.getvalue(), media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/api/v1/guest/mini-manifest/{branch_id}.json")
+def public_mini_manifest(branch_id: int):
+    r = _branch_store(branch_id)
+    name = (r["store_name"] if r else None) or "THIP POS"
+    has_logo = bool(r) and _logo_path(r["store_id"]).is_file()
+    v = int(_logo_path(r["store_id"]).stat().st_mtime) if has_logo else 0
+    m = {"name": name, "short_name": name[:12], "start_url": "/pos/mini/", "scope": "/pos/mini/",
+         "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff",
+         "icons": [{"src": f"/api/v1/guest/app-icon/branch/{branch_id}/{s}.png?v={v}", "sizes": f"{s}x{s}",
+                    "type": "image/png", "purpose": "any"} for s in (192, 512)] if has_logo else []}
+    return Response(content=json.dumps(m, ensure_ascii=False), media_type="application/manifest+json",
+                    headers={"Cache-Control": "no-cache"})
+
+
 # ------------------------------------------------- 6) nhân viên chi nhánh
 class StaffCreate(BaseModel):
     branch_id: int
