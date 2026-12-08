@@ -307,7 +307,7 @@ function __mmSort(){
 function __mmDecor(card,p){
  const m=window.__mm||{}, v=(m.images||{})[p.id], mode=(m.modes||{})[p.id];
  if(v){
-  card.insertAdjacentHTML("afterbegin",`<img src="/api/v1/public/product-image/${p.id}.jpg?v=${v}" alt="" loading="lazy" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px;background:#eee">`);
+  card.insertAdjacentHTML("afterbegin",`<img data-fix="THIP_PUBLIC_PATH_FIX_V1" src="/api/v1/guest/product-image/${p.id}.jpg?v=${v}" alt="" loading="lazy" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px;background:#eee">`);
   const info=card.children[1]; if(info) info.style.flex="1";
  }
  if(mode==="weight"||mode==="open"){

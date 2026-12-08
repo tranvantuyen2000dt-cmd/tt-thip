@@ -496,6 +496,7 @@ def mini_logo_remove(payload: BranchOnly, request: Request):
 
 
 @router.get("/api/v1/public/logo/branch/{branch_id}.png")
+@router.get("/api/v1/guest/logo/branch/{branch_id}.png")  # THIP_PUBLIC_PATH_FIX_V1
 def public_logo_branch(branch_id: int):
     """Logo là ảnh công khai (in trên hóa đơn, trang khách quét QR)."""
     with engine.begin() as conn:
@@ -778,6 +779,7 @@ def mini_product_image_remove(product_id: int, payload: BranchOnly, request: Req
 
 
 @router.get("/api/v1/public/product-image/{product_id}.jpg")
+@router.get("/api/v1/guest/product-image/{product_id}.jpg")  # THIP_PUBLIC_PATH_FIX_V1
 def public_product_image(product_id: int):
     """Ảnh món là ảnh công khai (trang khách quét QR). URL có ?v=... nên cache dài được."""
     f = _img_path(product_id)

@@ -12,7 +12,7 @@
 <!-- THIP_STORE_LOGO_V1: cài logo quán (Quản lý → Cài đặt), hiện ở đầu app, đăng nhập, hóa đơn, trang khách QR, phiếu QR bàn -->
 <!-- THIP_POS_MINI_V5: ảnh món, tìm món không dấu, nhóm Bán chạy, sắp xếp món/nhóm, bấm giữ nhập số lượng,
      món theo cân / thời giá, kho bia-nước (nhập, kiểm, báo sắp hết, không chặn bán), báo cáo cuối ngày qua Telegram -->
-<meta name="thip-mini" content="THIP_POS_MINI_V5">
+<meta name="thip-mini" content="THIP_POS_MINI_V5"><!-- THIP_PUBLIC_PATH_FIX_V1 -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
@@ -182,7 +182,7 @@ const dec = v => Number(String(v).replace(/\s/g,"").replace(",", ".")) || 0;   /
 const metaOf = pid => S.mm.meta[pid] || {};
 const modeOf = pid => metaOf(pid).mode || "unit";
 const unitOf = pid => metaOf(pid).unit || (modeOf(pid)==="weight"? "kg" : "");
-const imgUrl = (pid, v) => `/api/v1/public/product-image/${pid}.jpg?v=${v}`;
+const imgUrl = (pid, v) => `/api/v1/guest/product-image/${pid}.jpg?v=${v}`;
 function priceLabel(p){ const m=modeOf(p.id); return m==="open"? "Thời giá" : money(p.base_price)+(m==="weight"? "/"+unitOf(p.id) : ""); }
 function stockTag(pid){
  const s=S.mm.stock[pid]; if(!s || s.qty==null) return "";
@@ -247,7 +247,7 @@ const rid=()=> (crypto.randomUUID ? crypto.randomUUID() : Date.now()+"-"+Math.ra
 const B=()=>S.branchId;
 
 /* ---------- logo quán (THIP_STORE_LOGO_V1) ---------- */
-const logoUrl=b=>`/api/v1/public/logo/branch/${b}.png?v=${localStorage.getItem("pm_logo_v")||"1"}`;
+const logoUrl=b=>`/api/v1/guest/logo/branch/${b}.png?v=${localStorage.getItem("pm_logo_v")||"1"}`;
 function showLogo(img, b){ if(!img||!b) return; img.onload=()=>img.classList.remove("hide"); img.onerror=()=>img.classList.add("hide"); img.src=logoUrl(b); }
 
 /* ---------- đăng nhập ---------- */
