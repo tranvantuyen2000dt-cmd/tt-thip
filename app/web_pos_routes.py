@@ -5042,6 +5042,8 @@ button {{
 
 <body>
 
+<!-- THIP_STORE_LOGO_V1 -->
+<div class="center"><img src="/api/v1/public/logo/branch/{int(h['branch_id'])}.png" alt="" onerror="this.parentNode.remove()" style="max-width:42mm;max-height:22mm"></div>
 <div class="center store">
  {html.escape(str(h['store_name']))}
 </div>

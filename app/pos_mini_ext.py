@@ -6,13 +6,16 @@
 - Nhân viên của chi nhánh (thu ngân / phục vụ): tạo, đặt lại PIN, khóa / mở.
 Mọi thao tác ghi đều kiểm quyền theo chi nhánh và ghi audit_logs.
 """
+import io
 import json
+import os
 import re
 import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -412,6 +415,102 @@ def mini_edit_product(product_id: int, payload: ProductEdit, request: Request):
                before={k: p[k] for k in new}, after=new)
         return {"id": product_id, **new}
     return _run(work)
+
+
+# ------------------------------------------------- logo quán (THIP_STORE_LOGO_V1)
+LOGO_DIR = Path(os.environ.get("THIP_LOGO_DIR", "/opt/thip/data/store-logos"))
+LOGO_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _logo_path(store_id):
+    return LOGO_DIR / f"store_{int(store_id)}.png"
+
+
+def _store_of_branch(conn, branch_id):
+    sid = conn.execute(text("SELECT store_id FROM branches WHERE id=:b"), {"b": branch_id}).scalar()
+    if not sid:
+        raise ValueError("Không tìm thấy chi nhánh.")
+    return sid
+
+
+def _logo_response(store_id):
+    f = _logo_path(store_id) if store_id else None
+    if not f or not f.is_file():
+        return Response(status_code=404, headers={"Cache-Control": "no-cache"})
+    return Response(content=f.read_bytes(), media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
+
+
+@router.post(P + "/logo")
+async def mini_logo_upload(request: Request, branch_id: int = Form(...), file: UploadFile = File(...)):
+    _client_guard(request)
+    raw = await file.read(LOGO_MAX_BYTES + 1)
+    if len(raw) > LOGO_MAX_BYTES:
+        _value_error(ValueError("Ảnh quá lớn (tối đa 5MB)."))
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw))
+        if im.format not in {"PNG", "JPEG", "WEBP", "GIF"}:
+            raise ValueError
+        if im.width * im.height > 40_000_000:
+            raise ValueError
+        im.load()
+        im = im.convert("RGBA")
+        im.thumbnail((512, 512))
+        buf = io.BytesIO(); im.save(buf, "PNG", optimize=True); png = buf.getvalue()
+    except Exception:
+        _value_error(ValueError("File không phải ảnh hợp lệ (PNG, JPG, WEBP)."))
+
+    def work(conn):
+        user = _auth(conn, request)
+        _require_manager(conn, user["user_id"], branch_id)
+        store_id = _store_of_branch(conn, branch_id)
+        LOGO_DIR.mkdir(parents=True, exist_ok=True)
+        dst = _logo_path(store_id); tmp = dst.with_suffix(".tmp")
+        tmp.write_bytes(png); os.chmod(tmp, 0o644); tmp.replace(dst)
+        _audit(conn, user_id=user["user_id"], branch_id=branch_id, action="POS_MINI_LOGO_SET",
+               entity_type="store", entity_id=store_id, after={"bytes": len(png), "size": list(im.size)})
+        return {"store_id": store_id, "width": im.size[0], "height": im.size[1]}
+    return _run(work)
+
+
+class BranchOnly(BaseModel):
+    branch_id: int
+
+
+@router.post(P + "/logo/remove")
+def mini_logo_remove(payload: BranchOnly, request: Request):
+    _client_guard(request)
+
+    def work(conn):
+        user = _auth(conn, request)
+        _require_manager(conn, user["user_id"], payload.branch_id)
+        store_id = _store_of_branch(conn, payload.branch_id)
+        f = _logo_path(store_id)
+        if f.is_file():
+            f.unlink()
+        _audit(conn, user_id=user["user_id"], branch_id=payload.branch_id, action="POS_MINI_LOGO_REMOVE",
+               entity_type="store", entity_id=store_id)
+        return {"store_id": store_id, "removed": True}
+    return _run(work)
+
+
+@router.get("/api/v1/public/logo/branch/{branch_id}.png")
+def public_logo_branch(branch_id: int):
+    """Logo là ảnh công khai (in trên hóa đơn, trang khách quét QR)."""
+    with engine.begin() as conn:
+        sid = conn.execute(text("SELECT store_id FROM branches WHERE id=:b"), {"b": branch_id}).scalar()
+    return _logo_response(sid)
+
+
+@router.get("/api/v1/guest/table/{qr_token}/logo.png")
+def public_logo_table(qr_token: str):
+    with engine.begin() as conn:
+        sid = conn.execute(
+            text("SELECT b.store_id FROM restaurant_tables t JOIN branches b ON b.id=t.branch_id WHERE t.qr_token=:q"),
+            {"q": qr_token},
+        ).scalar()
+    return _logo_response(sid)
 
 
 # ------------------------------------------------- 6) nhân viên chi nhánh

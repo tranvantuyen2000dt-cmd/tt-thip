@@ -146,6 +146,8 @@ button.secondary{
 
 <header>
 
+ <!-- THIP_STORE_LOGO_V1 -->
+ <img id="storeLogo" alt="" style="display:none;max-height:56px;max-width:60vw;margin-bottom:4px">
  <div id="storeName"
       class="logo">
   THIP
@@ -265,6 +267,8 @@ async function loadMenu(){
   );
 
   menuData=r.data;
+  (function(){ var i=document.getElementById("storeLogo"); i.onload=function(){ i.style.display="block"; };
+   i.src=`/api/v1/guest/table/${encodeURIComponent(qrToken)}/logo.png`; })();
 
   document.getElementById(
    "storeName"

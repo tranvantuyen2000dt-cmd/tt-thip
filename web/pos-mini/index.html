@@ -9,6 +9,8 @@
 <!-- THIP_POS_MINI_V3: ghi chú món, gửi bếp + màn Bếp, gọi thêm nhiều lượt, chuyển/gộp bàn, QR chuyển khoản đúng số tiền,
      khách tự gọi món bằng QR bàn, nhân viên riêng, lịch sử bill + hoàn tiền + doanh thu theo ngày, sửa tên/nhóm món.
      API bổ sung: /api/v1/webpos/mini/* (app/pos_mini_ext.py, THIP_POS_MINI_EXT_V1) -->
+<!-- THIP_STORE_LOGO_V1: cài logo quán (Quản lý → Cài đặt), hiện ở đầu app, đăng nhập, hóa đơn, trang khách QR, phiếu QR bàn -->
+<meta name="thip-mini" content="THIP_POS_MINI_V4">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
@@ -99,11 +101,15 @@ label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 .quick button{padding:7px 10px;background:var(--card);color:var(--tx);border-radius:16px}
 .chk{display:flex;align-items:center;gap:10px;margin:12px 0;font-weight:600}
 .chk input{width:22px;height:22px}
+.hlogo{width:38px;height:38px;object-fit:contain;border-radius:9px;background:#fff;flex:none}
+.logobox{display:flex;align-items:center;justify-content:center;width:120px;height:120px;margin:10px auto;border:1px dashed var(--line);border-radius:12px;background:#fff;color:var(--mut);font-size:12px;text-align:center}
+.logobox img{max-width:110px;max-height:110px;object-fit:contain}
 </style>
 </head>
 <body>
 
 <div id="login" class="center hide">
+ <img id="l-logo" class="hide" alt="" style="display:block;max-width:160px;max-height:110px;margin:0 auto 12px;object-fit:contain">
  <div class="title" style="font-size:22px">THIP POS</div>
  <p class="muted">Đăng nhập bằng mã nhân viên (hoặc số điện thoại) và PIN web.</p>
  <input id="l-id" placeholder="Mã NV / SĐT" autocomplete="username">
@@ -117,6 +123,7 @@ label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
  <header>
   <div class="row">
    <button id="back" class="ghost hide" style="padding:6px 10px">‹</button>
+   <img id="h-logo" class="hlogo hide" alt="">
    <div class="grow"><div class="title" id="h-title">Bàn</div><div class="sub" id="h-sub"></div></div>
    <select id="branch"></select>
    <button id="more" class="ghost hide" style="padding:6px 10px">⋯</button>
@@ -168,8 +175,13 @@ const byName=(a,b)=>String(a.name).localeCompare(String(b.name),"vi",{numeric:tr
 const rid=()=> (crypto.randomUUID ? crypto.randomUUID() : Date.now()+"-"+Math.random());
 const B=()=>S.branchId;
 
+/* ---------- logo quán (THIP_STORE_LOGO_V1) ---------- */
+const logoUrl=b=>`/api/v1/public/logo/branch/${b}.png?v=${localStorage.getItem("pm_logo_v")||"1"}`;
+function showLogo(img, b){ if(!img||!b) return; img.onload=()=>img.classList.remove("hide"); img.onerror=()=>img.classList.add("hide"); img.src=logoUrl(b); }
+
 /* ---------- đăng nhập ---------- */
-function showLogin(){ $("#app").classList.add("hide"); $("#login").classList.remove("hide"); $("#l-id").value=localStorage.getItem("pm_id")||""; }
+function showLogin(){ $("#app").classList.add("hide"); $("#login").classList.remove("hide"); $("#l-id").value=localStorage.getItem("pm_id")||"";
+ const lb=Number(localStorage.getItem("pm_branch")); if(lb) showLogo($("#l-logo"), lb); }
 $("#l-btn").onclick=async()=>{
  const id=$("#l-id").value.trim(), pin=$("#l-pin").value.trim();
  if(!id||!pin) return toast("Nhập mã và PIN",1);
@@ -203,6 +215,7 @@ async function loadBranch(){
  S.menu=(m.data||[]).slice().sort((a,b)=>a.id-b.id); S.shift=sh.data && sh.data.status==="OPEN"? sh.data : null; S.choices={};
  S.kitchenOn=!!(kc.data && kc.data.enabled && (kc.data.stations||[]).some(x=>x.code===KITCHEN && x.is_active));
  S.bank=bk.data; S.kcfg=kc.data;
+ localStorage.setItem("pm_branch",B()); showLogo($("#h-logo"), B());
  const cats=[...new Set(S.menu.map(p=>p.category_name||"Khác"))]; S.cat=cats[0]||null;
  S.tab="tables"; await pollGuest(); await showTables();
 }
@@ -781,7 +794,7 @@ function printQR(tbs){
  w.document.write(`<!doctype html><meta charset="utf-8"><title>Mã QR bàn</title><style>body{font-family:sans-serif;margin:10px}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
   .c{border:1px dashed #999;border-radius:10px;padding:10px;text-align:center;break-inside:avoid}.c img{width:100%;max-width:220px}.c b{font-size:22px;display:block}.c small{color:#555}
   @media print{button{display:none}}</style><button onclick="print()" style="font-size:18px;padding:10px 18px;margin-bottom:10px">🖨 In</button>
-  <div class="g">${tbs.map(t=>`<div class="c"><b>${esc(t.name)}</b><img src="/api/v1/webpos/guest-qr-image/${t.id}"><small>Quét mã để xem menu và gọi món</small></div>`).join("")}</div>`);
+  <div class="g">${tbs.map(t=>`<div class="c"><img src="${logoUrl(B())}" onerror="this.remove()" style="max-height:48px;width:auto;max-width:70%;display:block;margin:0 auto 4px"><b>${esc(t.name)}</b><img src="/api/v1/webpos/guest-qr-image/${t.id}"><small>Quét mã để xem menu và gọi món</small></div>`).join("")}</div>`);
  w.document.close();
 }
 async function renderStaff(seg){
@@ -826,7 +839,11 @@ async function renderSettings(seg){
  const [bk,kc]=await Promise.all([api(`/api/v1/webpos/payment-print/settings?branch_id=${B()}`), api(`/api/v1/webpos/kitchen-routing?branch_id=${B()}`)]);
  const b=bk.data||{}, k=kc.data||{};
  const known=BANKS.some(x=>x[0]===b.bank_bin);
- $("#main").innerHTML=seg+`<div class="card"><b>🏦 Chuyển khoản bằng mã QR</b><div class="sub">Lúc tính tiền chọn Chuyển khoản sẽ hiện mã VietQR đúng số tiền.</div>
+ $("#main").innerHTML=seg+`<div class="card"><b>🖼 Logo quán</b><div class="sub">Hiện ở đầu app, màn đăng nhập, hóa đơn in và trang khách quét QR gọi món. Nên dùng ảnh vuông, nền trắng hoặc trong suốt.</div>
+   <div class="logobox" id="lg-box"><img id="lg-img" class="hide" alt=""><span id="lg-none">Chưa có logo</span></div>
+   <input type="file" id="lg-file" accept="image/png,image/jpeg,image/webp" class="hide">
+   <div class="row"><button class="big grow" id="lg-up">📷 Chọn ảnh logo</button><button class="ghost hide" id="lg-del">Xóa</button></div></div>
+  <div class="card"><b>🏦 Chuyển khoản bằng mã QR</b><div class="sub">Lúc tính tiền chọn Chuyển khoản sẽ hiện mã VietQR đúng số tiền.</div>
    <label class="f">Ngân hàng</label><select id="st-bank"><option value="">— chọn —</option>${BANKS.map(x=>`<option value="${x[0]}" ${x[0]===b.bank_bin?"selected":""}>${x[1]}</option>`).join("")}<option value="other" ${b.bank_bin&&!known?"selected":""}>Khác (nhập mã BIN)</option></select>
    <input id="st-bin" class="${b.bank_bin&&!known?"":"hide"}" style="margin-top:6px" inputmode="numeric" placeholder="Mã BIN 6 số" value="${esc(b.bank_bin&&!known?b.bank_bin:"")}">
    <label class="f">Số tài khoản</label><input id="st-acc" inputmode="numeric" value="${esc(b.bank_account||"")}">
@@ -839,6 +856,26 @@ async function renderSettings(seg){
   <div class="card"><b>📱 Khách tự gọi món bằng mã QR</b><div class="sub">In mã dán lên bàn. Khách quét → chọn món → gửi; nhân viên thấy 🔔 ở tab Bàn và bấm Duyệt.</div>
    <div style="height:8px"></div><button class="ghost" id="st-qr" style="width:100%">🖨 In mã QR tất cả bàn</button></div>
   <button class="ghost" id="logout2" style="width:100%">Đăng xuất</button>`;
+ const li=$("#lg-img");
+ li.onload=()=>{ li.classList.remove("hide"); $("#lg-none").classList.add("hide"); $("#lg-del").classList.remove("hide"); };
+ li.onerror=()=>{ li.classList.add("hide"); $("#lg-none").classList.remove("hide"); $("#lg-del").classList.add("hide"); };
+ li.src=logoUrl(B());
+ $("#lg-up").onclick=()=>$("#lg-file").click();
+ $("#lg-file").onchange=async e=>{
+  const f=e.target.files[0]; e.target.value=""; if(!f) return;
+  if(f.size>5*1024*1024) return toast("Ảnh quá lớn (tối đa 5MB)",1);
+  const fd=new FormData(); fd.append("branch_id",B()); fd.append("file",f);
+  $("#lg-up").classList.add("loading");
+  try{
+   const r=await fetch("/api/v1/webpos/mini/logo",{method:"POST",credentials:"include",headers:{"X-THIP-Client":CLIENT},body:fd});
+   let d={}; try{ d=await r.json(); }catch(x){}
+   if(!r.ok) throw new Error(typeof d.detail==="string"? d.detail : `Lỗi ${r.status}`);
+   localStorage.setItem("pm_logo_v",Date.now()); li.src=logoUrl(B()); showLogo($("#h-logo"),B()); haptic("ok"); toast("Đã cài logo");
+  }catch(er){ toast(er.message,1); }
+  finally{ $("#lg-up").classList.remove("loading"); }
+ };
+ $("#lg-del").onclick=async()=>{ if(!confirm("Xóa logo quán?")) return;
+  try{ await post("/api/v1/webpos/mini/logo/remove",{branch_id:B()}); localStorage.setItem("pm_logo_v",Date.now()); li.src=logoUrl(B()); $("#h-logo").classList.add("hide"); toast("Đã xóa logo"); }catch(er){ toast(er.message,1); } };
  $("#st-bank").onchange=e=>$("#st-bin").classList.toggle("hide",e.target.value!=="other");
  $("#st-save").onclick=async()=>{
   const sel=$("#st-bank").value, bin=sel==="other"? $("#st-bin").value.trim() : sel;
