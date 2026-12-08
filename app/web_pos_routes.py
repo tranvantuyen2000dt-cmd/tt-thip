@@ -5063,6 +5063,14 @@ button {{
  <b>Bàn:</b>
  {html.escape(str(h.get('table_name') or 'Mang đi'))}
 </div>
+<div>
+ <b>Giờ vào:</b>
+ {_thip_rcpt_time(h.get('opened_at'))}
+</div>
+<div>
+ <b>In lúc:</b>
+ {_thip_rcpt_time(None)}
+</div>
 
 <div class="sep"></div>
 
@@ -6149,3 +6157,15 @@ def web_kitchen_routing_update(payload: KitchenRoutingUpdateRequest, request: Re
     except ValueError as exc:
         _value_error(exc)
     return {'status':'ok','data':result}
+
+
+def _thip_rcpt_time(v):  # THIP_RECEIPT_TIME_V1
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    try:
+        v = v or datetime.now(timezone.utc)
+        if v.tzinfo is None:
+            v = v.replace(tzinfo=timezone.utc)
+        return v.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return "-"

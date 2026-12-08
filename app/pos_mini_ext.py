@@ -31,7 +31,7 @@ from app.web_pos_routes import (
 router = APIRouter()
 P = "/api/v1/webpos/mini"
 POS_SOURCE = "POS_V1"
-STAFF_ROLES = {"CASHIER": "Thu ngân", "STAFF": "Phục vụ"}
+STAFF_ROLES = {"CASHIER": "Thu ngân", "STAFF": "Phục vụ", "KITCHEN": "Bếp"}  # THIP_MINI_KITCHEN_V1: thêm Bếp
 
 
 # ---------------------------------------------------------------- helpers
@@ -597,7 +597,7 @@ def mini_staff_list(branch_id: int, request: Request):
             text("""
                 SELECT u.id AS user_id, u.full_name, u.phone, u.status, e.employee_code,
                        string_agg(DISTINCT r.code, ',') AS roles,
-                       bool_and(r.code IN ('CASHIER','STAFF') AND ur.branch_id=:b) AS manageable
+                       bool_and(r.code IN ('CASHIER','STAFF','KITCHEN') AND ur.branch_id=:b) AS manageable
                 FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN users u ON u.id=ur.user_id
                 LEFT JOIN employees e ON e.user_id=u.id
                 WHERE u.id IN (SELECT user_id FROM user_roles WHERE branch_id=:b)
@@ -622,7 +622,7 @@ def mini_staff_create(payload: StaffCreate, request: Request):
             raise ValueError("Tên nhân viên không hợp lệ.")
         role = (payload.role or "").upper()
         if role not in STAFF_ROLES:
-            raise ValueError("Vai trò chỉ được Thu ngân hoặc Phục vụ.")
+            raise ValueError("Vai trò chỉ được Thu ngân, Phục vụ hoặc Bếp.")
         phone = (payload.phone or "").strip() or None
         br = conn.execute(
             text("SELECT b.code, s.organization_id FROM branches b JOIN stores s ON s.id=b.store_id WHERE b.id=:b"),
@@ -644,10 +644,12 @@ def mini_staff_create(payload: StaffCreate, request: Request):
             text("INSERT INTO employees(organization_id,user_id,employee_code,full_name,phone,status) VALUES(:o,:u,:c,:n,:ph,'active')"),
             {"o": br["organization_id"], "u": uid, "c": code, "n": name, "ph": phone},
         )
-        conn.execute(
+        rr = conn.execute(
             text("INSERT INTO user_roles(user_id,role_id,branch_id) SELECT :u, id, :b FROM roles WHERE code=:r AND organization_id=:o"),
             {"u": uid, "b": payload.branch_id, "r": role, "o": br["organization_id"]},
         )
+        if rr.rowcount != 1:
+            raise ValueError("Hệ thống chưa có vai trò này, báo quản trị.")
         set_web_pin(conn, actor_user_id=uid, target_user_id=uid, pin=payload.pin)
         _audit(conn, user_id=user["user_id"], branch_id=payload.branch_id, action="POS_MINI_STAFF_CREATE",
                entity_type="user", entity_id=uid, after={"code": code, "name": name, "role": role})
