@@ -280,6 +280,7 @@ async function loadMenu(){
   ).textContent=
    `${menuData.table.branch_name} • ${menuData.table.name}`;
 
+  try{ window.__mm=(await api(`/api/v1/guest/table/${encodeURIComponent(qrToken)}/mini-meta`)).data||{}; __mmSort(); }catch(_e){ window.__mm={}; }
   renderMenu();
 
  }catch(e){
@@ -295,6 +296,26 @@ async function loadMenu(){
  }
 }
 
+
+/* THIP_POS_MINI_V5: ảnh món, thứ tự món, món theo cân / thời giá */
+function __mmSort(){
+ const m=window.__mm||{}, so=m.sort||{}, ci={};
+ (menuData.menu||[]).forEach((p,i)=>{ const c=p.category_name||""; if(!(c in ci)) ci[c]=i; p.__i=i; });
+ (menuData.menu||[]).sort((a,b)=>(ci[a.category_name||""]-ci[b.category_name||""])
+  ||((so[a.id]??1e9)-(so[b.id]??1e9))||(a.__i-b.__i));
+}
+function __mmDecor(card,p){
+ const m=window.__mm||{}, v=(m.images||{})[p.id], mode=(m.modes||{})[p.id];
+ if(v){
+  card.insertAdjacentHTML("afterbegin",`<img src="/api/v1/public/product-image/${p.id}.jpg?v=${v}" alt="" loading="lazy" style="width:76px;height:76px;object-fit:cover;border-radius:10px;flex:0 0 76px;background:#eee">`);
+  const info=card.children[1]; if(info) info.style.flex="1";
+ }
+ if(mode==="weight"||mode==="open"){
+  const pr=card.querySelector(".price"); if(pr) pr.textContent= mode==="weight"? money(p.base_price)+"/kg" : "Thời giá";
+  const b=card.querySelector("button"); b.textContent="Hỏi NV";
+  b.onclick=()=>alert("Món này tính theo cân / thời giá. Anh chị vui lòng gọi nhân viên để chọn và báo giá.");
+ }
+}
 
 function renderMenu(){
 
@@ -344,6 +365,7 @@ function renderMenu(){
    "button"
   ).onclick=
    ()=>chooseProduct(product);
+  __mmDecor(card,product);
 
   root.appendChild(
    card

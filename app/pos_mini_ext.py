@@ -642,3 +642,423 @@ def mini_staff_status(user_id: int, payload: StaffStatus, request: Request):
                entity_type="user", entity_id=user_id, after={"status": st})
         return {"user_id": user_id, "status": st}
     return _run(work)
+
+
+# ================================================================ THIP_POS_MINI_V5
+# Ảnh món, thứ tự món/nhóm, món bán chạy, món bán theo cân / thời giá, kho bia-nước (không chặn bán),
+# báo cáo cuối ngày qua Telegram. Bảng phụ: pos_mini_product_meta, pos_mini_stock_moves, pos_mini_report_settings.
+import time as _time
+from decimal import Decimal
+
+from app.pos_mini_report import branch_tz, build_report, send_telegram, stock_levels
+
+IMG_DIR = Path(os.environ.get("THIP_PRODUCT_IMG_DIR", "/opt/thip/data/product-images"))
+IMG_MAX_BYTES = 12 * 1024 * 1024
+SELL_MODES = {"unit", "weight", "open"}
+SOLD = "o.status NOT IN ('draft','cancelled','void') AND oi.status NOT IN ('draft','cancelled','void')"
+
+
+def _img_path(product_id):
+    return IMG_DIR / f"p_{int(product_id)}.jpg"
+
+
+def _product_in_branch(conn, product_id, branch_id):
+    p = conn.execute(
+        text("SELECT p.id, p.name, p.store_id FROM products p JOIN branches b ON b.store_id=p.store_id WHERE p.id=:p AND b.id=:b"),
+        {"p": product_id, "b": branch_id},
+    ).mappings().first()
+    if not p:
+        raise ValueError("Món không thuộc quán này.")
+    return dict(p)
+
+
+def _meta_set(conn, product_id, **kv):
+    cols = list(kv)  # tên cột do code đặt, không lấy từ người dùng
+    conn.execute(
+        text(f"""
+            INSERT INTO pos_mini_product_meta(product_id,{','.join(cols)}) VALUES(:pid,{','.join(':' + c for c in cols)})
+            ON CONFLICT (product_id) DO UPDATE SET {','.join(f'{c}=EXCLUDED.{c}' for c in cols)}, updated_at=now()
+        """),
+        {"pid": product_id, **kv},
+    )
+
+
+def _menu_manager(conn, request, branch_id):
+    user = _auth(conn, request)
+    require_permission(conn, user_id=user["user_id"], permission_code="pos.menu.manage", branch_id=branch_id)
+    return user
+
+
+@router.get(P + "/menu-meta")
+def mini_menu_meta(branch_id: int, request: Request):
+    """Một lần gọi cho màn gọi món: thứ tự, cách bán, ảnh, tồn kho, top bán chạy 7 ngày."""
+    def work(conn):
+        user = _auth(conn, request)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.view", branch_id=branch_id)
+        store_id = _store_of_branch(conn, branch_id)
+        meta = {}
+        for r in conn.execute(
+            text("SELECT m.* FROM pos_mini_product_meta m JOIN products p ON p.id=m.product_id WHERE p.store_id=:s"),
+            {"s": store_id},
+        ).mappings():
+            meta[int(r["product_id"])] = {
+                "sort": r["sort_order"], "mode": r["sell_mode"], "unit": r["unit_label"], "img": r["image_ver"],
+                "track": r["stock_track"], "low": None if r["stock_low"] is None else float(r["stock_low"])}
+        cats = conn.execute(
+            text("SELECT name FROM categories WHERE store_id=:s ORDER BY sort_order NULLS LAST, id"), {"s": store_id}
+        ).scalars().all()
+        top = conn.execute(
+            text(f"""
+                SELECT oi.product_id FROM order_items oi JOIN orders o ON o.id=oi.order_id
+                WHERE o.branch_id=:b AND {SOLD} AND oi.product_id IS NOT NULL AND oi.created_at>=now()-interval '7 days'
+                GROUP BY 1 ORDER BY SUM(oi.quantity) DESC, 1 LIMIT 12
+            """),
+            {"b": branch_id},
+        ).scalars().all()
+        stock = {pid: {"qty": v["qty"], "low": v["low"]} for pid, v in stock_levels(conn, branch_id).items()}
+        return {"meta": meta, "cats": list(cats), "top": [int(x) for x in top], "stock": stock}
+    return _run(work)
+
+
+# ---------------------------------------------------------------- ảnh món
+@router.post(P + "/products/{product_id}/image")
+async def mini_product_image(product_id: int, request: Request, branch_id: int = Form(...), file: UploadFile = File(...)):
+    _client_guard(request)
+    raw = await file.read(IMG_MAX_BYTES + 1)
+    if len(raw) > IMG_MAX_BYTES:
+        _value_error(ValueError("Ảnh quá lớn (tối đa 12MB)."))
+    try:
+        from PIL import Image, ImageOps
+        im = Image.open(io.BytesIO(raw))
+        if im.format not in {"PNG", "JPEG", "WEBP", "GIF", "MPO"} or im.width * im.height > 60_000_000:
+            raise ValueError
+        im.load()
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            rgba = im.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[3])
+            im = bg
+        else:
+            im = im.convert("RGB")
+        im.thumbnail((640, 640))
+        buf = io.BytesIO(); im.save(buf, "JPEG", quality=82, optimize=True); jpg = buf.getvalue()
+    except Exception:
+        _value_error(ValueError("File không phải ảnh hợp lệ (JPG, PNG, WEBP)."))
+
+    def work(conn):
+        user = _menu_manager(conn, request, branch_id)
+        _product_in_branch(conn, product_id, branch_id)
+        IMG_DIR.mkdir(parents=True, exist_ok=True)
+        dst = _img_path(product_id); tmp = dst.with_suffix(".tmp")
+        tmp.write_bytes(jpg); os.chmod(tmp, 0o644); tmp.replace(dst)
+        ver = int(_time.time())
+        _meta_set(conn, product_id, image_ver=ver)
+        _audit(conn, user_id=user["user_id"], branch_id=branch_id, action="POS_MINI_PRODUCT_IMAGE_SET",
+               entity_type="product", entity_id=product_id, after={"bytes": len(jpg), "size": list(im.size)})
+        return {"product_id": product_id, "img": ver}
+    return _run(work)
+
+
+@router.post(P + "/products/{product_id}/image/remove")
+def mini_product_image_remove(product_id: int, payload: BranchOnly, request: Request):
+    _client_guard(request)
+
+    def work(conn):
+        user = _menu_manager(conn, request, payload.branch_id)
+        _product_in_branch(conn, product_id, payload.branch_id)
+        f = _img_path(product_id)
+        if f.is_file():
+            f.unlink()
+        _meta_set(conn, product_id, image_ver=None)
+        _audit(conn, user_id=user["user_id"], branch_id=payload.branch_id, action="POS_MINI_PRODUCT_IMAGE_REMOVE",
+               entity_type="product", entity_id=product_id)
+        return {"product_id": product_id, "img": None}
+    return _run(work)
+
+
+@router.get("/api/v1/public/product-image/{product_id}.jpg")
+def public_product_image(product_id: int):
+    """Ảnh món là ảnh công khai (trang khách quét QR). URL có ?v=... nên cache dài được."""
+    f = _img_path(product_id)
+    if not f.is_file():
+        return Response(status_code=404, headers={"Cache-Control": "no-cache"})
+    return Response(content=f.read_bytes(), media_type="image/jpeg",
+                    headers={"Cache-Control": "public, max-age=604800", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/api/v1/guest/table/{qr_token}/mini-meta")
+def guest_mini_meta(qr_token: str):
+    """Trang khách: ảnh món, món bán theo cân / thời giá, thứ tự món."""
+    with engine.begin() as conn:
+        sid = conn.execute(
+            text("SELECT b.store_id FROM restaurant_tables t JOIN branches b ON b.id=t.branch_id WHERE t.qr_token=:q"),
+            {"q": qr_token},
+        ).scalar()
+        rows = conn.execute(
+            text("SELECT m.product_id, m.image_ver, m.sell_mode, m.sort_order FROM pos_mini_product_meta m "
+                 "JOIN products p ON p.id=m.product_id WHERE p.store_id=:s"),
+            {"s": sid or 0},
+        ).mappings().all()
+    return {"status": "ok", "data": {
+        "images": {int(r["product_id"]): r["image_ver"] for r in rows if r["image_ver"]},
+        "modes": {int(r["product_id"]): r["sell_mode"] for r in rows if r["sell_mode"] != "unit"},
+        "sort": {int(r["product_id"]): r["sort_order"] for r in rows if r["sort_order"] is not None}}}
+
+
+# ---------------------------------------------------------------- cách bán, theo dõi kho
+class ProductMeta(BaseModel):
+    branch_id: int
+    sell_mode: Optional[str] = None
+    unit_label: Optional[str] = None
+    stock_track: Optional[bool] = None
+    stock_low: Optional[float] = None
+
+
+@router.post(P + "/products/{product_id}/meta")
+def mini_product_meta(product_id: int, payload: ProductMeta, request: Request):
+    _client_guard(request)
+    fields = payload.model_fields_set if hasattr(payload, "model_fields_set") else payload.__fields_set__
+
+    def work(conn):
+        user = _menu_manager(conn, request, payload.branch_id)
+        _product_in_branch(conn, product_id, payload.branch_id)
+        new = {}
+        if "sell_mode" in fields and payload.sell_mode is not None:
+            if payload.sell_mode not in SELL_MODES:
+                raise ValueError("Cách bán không hợp lệ.")
+            new["sell_mode"] = payload.sell_mode
+        if "unit_label" in fields:
+            new["unit_label"] = re.sub(r"\s+", " ", payload.unit_label or "").strip()[:20] or None
+        if "stock_track" in fields and payload.stock_track is not None:
+            new["stock_track"] = bool(payload.stock_track)
+        if "stock_low" in fields:
+            if payload.stock_low is not None and not 0 <= payload.stock_low <= 100000:
+                raise ValueError("Mức báo sắp hết không hợp lệ.")
+            new["stock_low"] = payload.stock_low
+        if not new:
+            raise ValueError("Chưa có gì để sửa.")
+        _meta_set(conn, product_id, **new)
+        _audit(conn, user_id=user["user_id"], branch_id=payload.branch_id, action="POS_MINI_PRODUCT_META",
+               entity_type="product", entity_id=product_id, after=new)
+        return {"product_id": product_id, **new}
+    return _run(work)
+
+
+class Reorder(BaseModel):
+    branch_id: int
+    kind: str  # category | product
+    ids: list[int]
+
+
+@router.post(P + "/reorder")
+def mini_reorder(payload: Reorder, request: Request):
+    _client_guard(request)
+
+    def work(conn):
+        user = _menu_manager(conn, request, payload.branch_id)
+        store_id = _store_of_branch(conn, payload.branch_id)
+        ids = list(dict.fromkeys(int(i) for i in payload.ids))
+        if not ids or len(ids) > 500:
+            raise ValueError("Danh sách sắp xếp không hợp lệ.")
+        table = {"category": "categories", "product": "products"}.get(payload.kind)
+        if not table:
+            raise ValueError("Loại sắp xếp không hợp lệ.")
+        n = conn.execute(text(f"SELECT COUNT(*) FROM {table} WHERE store_id=:s AND id = ANY(:ids)"),
+                         {"s": store_id, "ids": ids}).scalar()
+        if n != len(ids):
+            raise ValueError("Có mục không thuộc quán này.")
+        for i, x in enumerate(ids, start=1):
+            if payload.kind == "category":
+                conn.execute(text("UPDATE categories SET sort_order=:o WHERE id=:i"), {"o": i * 10, "i": x})
+            else:
+                _meta_set(conn, x, sort_order=i * 10)
+        _audit(conn, user_id=user["user_id"], branch_id=payload.branch_id, action="POS_MINI_REORDER",
+               entity_type=payload.kind, entity_id=ids[0], after={"ids": ids})
+        return {"kind": payload.kind, "count": len(ids)}
+    return _run(work)
+
+
+# ---------------------------------------------------------------- giá thời giá / theo cân
+class ItemPrice(BaseModel):
+    unit_price: float
+
+
+@router.post(P + "/items/{item_id}/price")
+def mini_item_price(item_id: int, payload: ItemPrice, request: Request):
+    """Đặt giá cho món bán theo cân / thời giá khi còn nháp (chưa gửi bếp)."""
+    _client_guard(request)
+    from app.pos_ops_v3 import _recalculate_order
+
+    def work(conn):
+        user = _auth(conn, request)
+        it = conn.execute(
+            text("""
+                SELECT oi.id, oi.order_id, oi.product_id, oi.quantity, oi.unit_price, oi.status,
+                       o.status AS order_status, o.branch_id, o.source
+                FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.id=:i FOR UPDATE OF oi, o
+            """),
+            {"i": item_id},
+        ).mappings().first()
+        if not it:
+            raise ValueError("Không tìm thấy món.")
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.order", branch_id=it["branch_id"])
+        if it["source"] != POS_SOURCE or it["order_status"] != "draft" or it["status"] != "draft":
+            raise ValueError("Món đã gửi bếp, không đổi giá được.")
+        mode = conn.execute(text("SELECT sell_mode FROM pos_mini_product_meta WHERE product_id=:p"),
+                            {"p": it["product_id"]}).scalar()
+        if mode not in ("weight", "open"):
+            raise ValueError("Món này bán giá cố định, đổi giá trong Quản lý → Món.")
+        price = Decimal(int(round(payload.unit_price)))
+        if not 0 < price <= 100_000_000:
+            raise ValueError("Giá không hợp lệ.")
+        line = price * Decimal(it["quantity"])
+        conn.execute(text("UPDATE order_items SET unit_price=:p, line_total=:l WHERE id=:i"),
+                     {"p": price, "l": line, "i": item_id})
+        totals = _recalculate_order(conn, order_id=it["order_id"])
+        _audit(conn, user_id=user["user_id"], branch_id=it["branch_id"], action="POS_MINI_ITEM_PRICE",
+               entity_type="order_item", entity_id=item_id,
+               before={"unit_price": str(it["unit_price"])}, after={"unit_price": str(price), "line_total": str(line)})
+        return {"id": item_id, "unit_price": float(price), "line_total": float(line),
+                "grand_total": float((totals or {}).get("grand_total") or 0)}
+    return _run(work)
+
+
+# ---------------------------------------------------------------- kho bia / nước
+class StockMove(BaseModel):
+    branch_id: int
+    product_id: int
+    kind: str  # IN = nhập thêm, COUNT = kiểm kho (số thực tế)
+    quantity: float
+    note: Optional[str] = None
+
+
+@router.post(P + "/stock/move")
+def mini_stock_move(payload: StockMove, request: Request):
+    _client_guard(request)
+
+    def work(conn):
+        user = _menu_manager(conn, request, payload.branch_id)
+        p = _product_in_branch(conn, payload.product_id, payload.branch_id)
+        track = conn.execute(text("SELECT stock_track FROM pos_mini_product_meta WHERE product_id=:p"),
+                             {"p": payload.product_id}).scalar()
+        if not track:
+            raise ValueError("Món này chưa bật theo dõi kho.")
+        kind = (payload.kind or "").upper()
+        q = round(float(payload.quantity), 2)
+        if kind == "IN" and not 0 < q <= 100000:
+            raise ValueError("Số lượng nhập phải lớn hơn 0.")
+        if kind == "COUNT" and not 0 <= q <= 100000:
+            raise ValueError("Số kiểm kho không hợp lệ.")
+        if kind not in ("IN", "COUNT"):
+            raise ValueError("Loại phiếu kho không hợp lệ.")
+        if kind == "IN" and not conn.execute(
+            text("SELECT EXISTS(SELECT 1 FROM pos_mini_stock_moves WHERE branch_id=:b AND product_id=:p AND kind='COUNT')"),
+            {"b": payload.branch_id, "p": payload.product_id},
+        ).scalar():
+            raise ValueError("Cần kiểm kho (nhập số đang có) trước khi nhập hàng.")
+        before = stock_levels(conn, payload.branch_id).get(payload.product_id, {}).get("qty")
+        note = re.sub(r"\s+", " ", payload.note or "").strip()[:200] or None
+        conn.execute(
+            text("INSERT INTO pos_mini_stock_moves(branch_id,product_id,kind,quantity,note,created_by) VALUES(:b,:p,:k,:q,:n,:u)"),
+            {"b": payload.branch_id, "p": payload.product_id, "k": kind, "q": q, "n": note, "u": user["user_id"]},
+        )
+        after = stock_levels(conn, payload.branch_id).get(payload.product_id, {}).get("qty")
+        _audit(conn, user_id=user["user_id"], branch_id=payload.branch_id, action="POS_MINI_STOCK_" + kind,
+               entity_type="product", entity_id=payload.product_id,
+               before={"qty": before}, after={"qty": after, "move": q, "note": note})
+        return {"product_id": payload.product_id, "name": p["name"], "before": before, "qty": after}
+    return _run(work)
+
+
+@router.get(P + "/stock")
+def mini_stock(branch_id: int, request: Request):
+    def work(conn):
+        user = _auth(conn, request)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.view", branch_id=branch_id)
+        lv = stock_levels(conn, branch_id)
+        moves = conn.execute(
+            text("""
+                SELECT m.id, m.product_id, p.name, m.kind, m.quantity, m.note, m.created_at, u.full_name
+                FROM pos_mini_stock_moves m JOIN products p ON p.id=m.product_id LEFT JOIN users u ON u.id=m.created_by
+                WHERE m.branch_id=:b ORDER BY m.id DESC LIMIT 40
+            """),
+            {"b": branch_id},
+        ).mappings().all()
+        return {"items": [{"product_id": k, **v} for k, v in lv.items()],
+                "moves": [{**dict(m), "quantity": float(m["quantity"])} for m in moves]}
+    return _run(work)
+
+
+# ---------------------------------------------------------------- báo cáo Telegram cuối ngày
+class ReportSettings(BaseModel):
+    branch_id: int
+    chat_id: str
+    send_hour: int = 23
+    send_minute: int = 0
+    is_active: bool = True
+
+
+@router.get(P + "/report-settings")
+def mini_report_settings(branch_id: int, request: Request):
+    def work(conn):
+        user = _auth(conn, request)
+        _require_manager(conn, user["user_id"], branch_id)
+        r = conn.execute(text("SELECT chat_id, send_hour, send_minute, is_active, last_sent_date FROM pos_mini_report_settings WHERE branch_id=:b"),
+                         {"b": branch_id}).mappings().first()
+        return dict(r) if r else None
+    return _run(work)
+
+
+@router.post(P + "/report-settings")
+def mini_report_settings_save(payload: ReportSettings, request: Request):
+    _client_guard(request)
+
+    def work(conn):
+        user = _auth(conn, request)
+        _require_manager(conn, user["user_id"], payload.branch_id)
+        chat = (payload.chat_id or "").strip()
+        if not re.fullmatch(r"-?\d{4,20}", chat):
+            raise ValueError("Chat id Telegram là dãy số (VD 7592371365, nhóm thì có dấu - ở đầu).")
+        if not (0 <= payload.send_hour <= 23 and 0 <= payload.send_minute <= 59):
+            raise ValueError("Giờ gửi không hợp lệ.")
+        now = datetime.now(branch_tz(conn, payload.branch_id))
+        old = conn.execute(text("SELECT last_sent_date FROM pos_mini_report_settings WHERE branch_id=:b"),
+                           {"b": payload.branch_id}).scalar()
+        passed = (now.hour, now.minute) >= (payload.send_hour, payload.send_minute)
+        last = now.date() if passed or old == now.date() else old  # lưu sau giờ hẹn thì từ mai mới gửi
+        conn.execute(
+            text("""
+                INSERT INTO pos_mini_report_settings(branch_id,chat_id,send_hour,send_minute,is_active,last_sent_date,updated_by)
+                VALUES(:b,:c,:h,:m,:a,:l,:u)
+                ON CONFLICT (branch_id) DO UPDATE SET chat_id=EXCLUDED.chat_id, send_hour=EXCLUDED.send_hour,
+                  send_minute=EXCLUDED.send_minute, is_active=EXCLUDED.is_active, last_sent_date=EXCLUDED.last_sent_date,
+                  updated_by=EXCLUDED.updated_by, updated_at=now()
+            """),
+            {"b": payload.branch_id, "c": chat, "h": payload.send_hour, "m": payload.send_minute,
+             "a": payload.is_active, "l": last, "u": user["user_id"]},
+        )
+        _audit(conn, user_id=user["user_id"], branch_id=payload.branch_id, action="POS_MINI_REPORT_SETTINGS",
+               entity_type="branch", entity_id=payload.branch_id,
+               after={"chat_id": chat, "time": f"{payload.send_hour:02d}:{payload.send_minute:02d}", "active": payload.is_active})
+        return {"chat_id": chat, "send_hour": payload.send_hour, "send_minute": payload.send_minute,
+                "is_active": payload.is_active, "last_sent_date": last}
+    return _run(work)
+
+
+@router.post(P + "/report-test")
+def mini_report_test(payload: BranchOnly, request: Request):
+    """Gửi ngay báo cáo hôm nay (tính tới giờ này) tới chat đã lưu."""
+    _client_guard(request)
+
+    def work(conn):
+        user = _auth(conn, request)
+        _require_manager(conn, user["user_id"], payload.branch_id)
+        chat = conn.execute(text("SELECT chat_id FROM pos_mini_report_settings WHERE branch_id=:b"),
+                            {"b": payload.branch_id}).scalar()
+        if not chat:
+            raise ValueError("Lưu chat id trước rồi gửi thử.")
+        msg = build_report(conn, payload.branch_id, datetime.now(branch_tz(conn, payload.branch_id)).date())
+        send_telegram(chat, msg)
+        return {"sent": True, "text": msg}
+    return _run(work)

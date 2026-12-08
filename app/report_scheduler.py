@@ -91,4 +91,12 @@ async def run_once():
 
 
 if __name__ == "__main__":
-    asyncio.run(run_once())
+    try:
+        asyncio.run(run_once())
+    finally:
+        # THIP_POS_MINI_V5: báo cáo cuối ngày của Mini App POS (lỗi ở đây không ảnh hưởng báo cáo cũ)
+        try:
+            from app.pos_mini_report import run_due
+            run_due(engine)
+        except Exception as _e:
+            print("pos_mini report error", _e)

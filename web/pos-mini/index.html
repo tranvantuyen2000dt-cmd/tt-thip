@@ -10,7 +10,9 @@
      khách tự gọi món bằng QR bàn, nhân viên riêng, lịch sử bill + hoàn tiền + doanh thu theo ngày, sửa tên/nhóm món.
      API bổ sung: /api/v1/webpos/mini/* (app/pos_mini_ext.py, THIP_POS_MINI_EXT_V1) -->
 <!-- THIP_STORE_LOGO_V1: cài logo quán (Quản lý → Cài đặt), hiện ở đầu app, đăng nhập, hóa đơn, trang khách QR, phiếu QR bàn -->
-<meta name="thip-mini" content="THIP_POS_MINI_V4">
+<!-- THIP_POS_MINI_V5: ảnh món, tìm món không dấu, nhóm Bán chạy, sắp xếp món/nhóm, bấm giữ nhập số lượng,
+     món theo cân / thời giá, kho bia-nước (nhập, kiểm, báo sắp hết, không chặn bán), báo cáo cuối ngày qua Telegram -->
+<meta name="thip-mini" content="THIP_POS_MINI_V5">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
@@ -104,6 +106,29 @@ label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 .hlogo{width:38px;height:38px;object-fit:contain;border-radius:9px;background:#fff;flex:none}
 .logobox{display:flex;align-items:center;justify-content:center;width:120px;height:120px;margin:10px auto;border:1px dashed var(--line);border-radius:12px;background:#fff;color:var(--mut);font-size:12px;text-align:center}
 .logobox img{max-width:110px;max-height:110px;object-fit:contain}
+.srch{display:flex;gap:6px;margin-bottom:8px}
+.srch input{padding:9px 12px;border-radius:20px}
+.srch button{padding:0 12px;background:var(--card);color:var(--mut);border-radius:20px}
+.it{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.it.ph{padding:0;overflow:hidden;display:flex;flex-direction:column}
+.it.ph img{width:100%;height:92px;object-fit:cover;display:block;background:#eee;pointer-events:none}
+.it.ph .tx{padding:7px 9px 9px}
+.it .cat{font-size:11px;color:var(--mut)}
+.sk{position:absolute;right:6px;bottom:6px;font-size:11px;padding:1px 6px;border-radius:8px;background:#fff4e6;color:#d9480f;font-weight:700}
+.sk.out{background:var(--bad);color:#fff}
+.it.ph .sk{top:6px;left:6px;right:auto;bottom:auto}
+.ln .v.ed{text-decoration:underline dotted;cursor:pointer;min-width:34px}
+.thumb{width:34px;height:34px;border-radius:7px;object-fit:cover;flex:none;background:#eee}
+.imgbox{display:flex;gap:10px;align-items:center;margin:8px 0}
+.imgbox img{width:84px;height:84px;object-fit:cover;border-radius:10px;background:#eee}
+.mv{width:32px;height:32px;background:var(--bg);color:var(--tx);font-weight:700;flex:none}
+#ad-seg{gap:6px}#ad-seg button{padding:7px 2px;font-size:13px;line-height:1.25;white-space:nowrap}
+.big2{font-size:22px;text-align:center;font-weight:700}
+.stk{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.stk:last-child{border-bottom:0}
+.stk .n{font-size:20px;font-weight:800;min-width:56px;text-align:right}
+.stk .n.low{color:#d9480f}.stk .n.out{color:var(--bad)}
+.stk button{padding:8px 10px;font-weight:600}
 </style>
 </head>
 <body>
@@ -148,7 +173,53 @@ const num = v => Number(String(v).replace(/[^\d]/g,"")) || 0;
 const hm = t => new Date(t).toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"});
 const today = () => { const d=new Date(); return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10); };
 const S = {me:null, branchId:null, tab:"tables", tables:[], sales:{}, menu:[], cat:null, cur:null, det:null, items:[], draft:null,
-  choices:{}, shift:null, kitchenOn:false, bank:null, guest:[]};
+  choices:{}, shift:null, kitchenOn:false, bank:null, guest:[], mm:{meta:{},cats:[],top:[],stock:{}}, q:""};
+/* THIP_POS_MINI_V5 */
+const TOP = "⭐ Bán chạy";
+const fold = s => String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[đĐ]/g,"d").toLowerCase();
+const fq = v => { const n=Number(v)||0; return Number.isInteger(n)? String(n) : n.toLocaleString("vi-VN",{maximumFractionDigits:2}); };
+const dec = v => Number(String(v).replace(/\s/g,"").replace(",", ".")) || 0;   // nhập 0,8 hoặc 0.8
+const metaOf = pid => S.mm.meta[pid] || {};
+const modeOf = pid => metaOf(pid).mode || "unit";
+const unitOf = pid => metaOf(pid).unit || (modeOf(pid)==="weight"? "kg" : "");
+const imgUrl = (pid, v) => `/api/v1/public/product-image/${pid}.jpg?v=${v}`;
+function priceLabel(p){ const m=modeOf(p.id); return m==="open"? "Thời giá" : money(p.base_price)+(m==="weight"? "/"+unitOf(p.id) : ""); }
+function stockTag(pid){
+ const s=S.mm.stock[pid]; if(!s || s.qty==null) return "";
+ if(s.qty<=0) return `<span class="sk out">Hết</span>`;
+ if(s.low!=null && s.qty<=s.low) return `<span class="sk">Còn ${fq(s.qty)}</span>`;
+ return "";
+}
+function sortMenu(list){
+ const ci={}; (S.mm.cats||[]).forEach((c,i)=>ci[c]=i);
+ return list.slice().sort((a,b)=>((ci[a.category_name]??999)-(ci[b.category_name]??999))
+  ||((metaOf(a.id).sort??1e9)-(metaOf(b.id).sort??1e9))||(a.id-b.id));
+}
+async function loadMeta(){ try{ S.mm=(await api(`/api/v1/webpos/mini/menu-meta?branch_id=${B()}`)).data; }catch(e){ S.mm={meta:{},cats:[],top:[],stock:{}}; } S.menu=sortMenu(S.menu); }
+/* bấm giữ ~0,45 giây: mở bảng nhập số lượng; chạm thường: +1 */
+function bindHold(el, onTap, onHold){
+ let t=null, held=false, x0=0, y0=0;
+ el.addEventListener("pointerdown",e=>{ held=false; x0=e.clientX; y0=e.clientY; clearTimeout(t); t=setTimeout(()=>{ held=true; haptic("ok"); onHold(); },450); });
+ el.addEventListener("pointermove",e=>{ if(Math.abs(e.clientX-x0)+Math.abs(e.clientY-y0)>12) clearTimeout(t); });
+ ["pointerup","pointerleave","pointercancel"].forEach(ev=>el.addEventListener(ev,()=>clearTimeout(t)));
+ el.addEventListener("click",e=>{ if(held){ e.preventDefault(); held=false; return; } onTap(); });
+ el.addEventListener("contextmenu",e=>e.preventDefault());
+}
+async function uploadImg(url, file, extra){
+ /* thu nhỏ trên máy trước khi gửi (ảnh điện thoại 4–10MB) */
+ let blob=file;
+ try{
+  const bm=await createImageBitmap(file); const k=Math.min(1, 1280/Math.max(bm.width,bm.height));
+  const c=document.createElement("canvas"); c.width=Math.round(bm.width*k); c.height=Math.round(bm.height*k);
+  c.getContext("2d").drawImage(bm,0,0,c.width,c.height);
+  blob=await new Promise(r=>c.toBlob(r,"image/jpeg",0.88)) || file;
+ }catch(e){}
+ const fd=new FormData(); Object.entries(extra||{}).forEach(([k,v])=>fd.append(k,v)); fd.append("file", blob, "img.jpg");
+ const r=await fetch(url,{method:"POST",credentials:"include",headers:{"X-THIP-Client":CLIENT},body:fd});
+ let d={}; try{ d=await r.json(); }catch(x){}
+ if(!r.ok) throw new Error(typeof d.detail==="string"? d.detail : `Lỗi ${r.status}`);
+ return d.data;
+}
 const KITCHEN = "BEP2";   // trạm "Bếp" trong kitchen_routing_v1
 const BANKS = [["970436","Vietcombank"],["970415","VietinBank"],["970418","BIDV"],["970405","Agribank"],["970407","Techcombank"],
  ["970422","MB Bank"],["970416","ACB"],["970432","VPBank"],["970403","Sacombank"],["970423","TPBank"],["970441","VIB"],["970443","SHB"],
@@ -212,11 +283,12 @@ async function loadBranch(){
   api(`/api/v1/webpos/kitchen-routing?branch_id=${B()}`).catch(()=>({data:null})),
   can("pos.pay")? api(`/api/v1/webpos/payment-print/settings?branch_id=${B()}`).catch(()=>({data:null})) : {data:null}
  ]);
- S.menu=(m.data||[]).slice().sort((a,b)=>a.id-b.id); S.shift=sh.data && sh.data.status==="OPEN"? sh.data : null; S.choices={};
+ S.menu=(m.data||[]).slice(); S.shift=sh.data && sh.data.status==="OPEN"? sh.data : null; S.choices={};
  S.kitchenOn=!!(kc.data && kc.data.enabled && (kc.data.stations||[]).some(x=>x.code===KITCHEN && x.is_active));
  S.bank=bk.data; S.kcfg=kc.data;
  localStorage.setItem("pm_branch",B()); showLogo($("#h-logo"), B());
- const cats=[...new Set(S.menu.map(p=>p.category_name||"Khác"))]; S.cat=cats[0]||null;
+ await loadMeta(); S.q="";
+ S.cat=menuCats()[0]||null;
  S.tab="tables"; await pollGuest(); await showTables();
 }
 const bankReady=()=>!!(S.bank && S.bank.configured && S.bank.qr_enabled);
@@ -287,7 +359,7 @@ function guestSheet(){
   if(!S.guest.length){ closeSheet(); return showTables(); }
   sheet(`<div class="title">Khách tự gọi món</div><div class="sub">Duyệt xong món vào bàn và gửi bếp luôn.</div>
    ${S.guest.map(r=>`<div class="card" style="margin-top:10px"><div class="row"><b class="grow">${esc(r.table_name)}</b><span class="sub">${hm(r.created_at)}</span></div>
-    ${(r.items||[]).map(i=>`<div class="row" style="margin-top:5px"><span class="grow">${Number(i.quantity)} × ${esc(i.product_name_snapshot)}${i.variant_name_snapshot?` (${esc(i.variant_name_snapshot)})`:""}${i.note?` <i class="muted">· ${esc(i.note)}</i>`:""}</span><span>${money(i.line_total_snapshot)}</span></div>`).join("")}
+    ${(r.items||[]).map(i=>`<div class="row" style="margin-top:5px"><span class="grow">${fq(i.quantity)} × ${esc(i.product_name_snapshot)}${i.variant_name_snapshot?` (${esc(i.variant_name_snapshot)})`:""}${i.note?` <i class="muted">· ${esc(i.note)}</i>`:""}</span><span>${money(i.line_total_snapshot)}</span></div>`).join("")}
     ${r.note?`<div class="sub" style="margin-top:4px">Ghi chú: ${esc(r.note)}</div>`:""}
     <div class="tot" style="margin-top:6px"><span>Cộng</span><span>${money(r.total_amount)}</span></div>
     <div class="row"><button class="ghost grow" data-rj="${r.id}">Từ chối</button><button class="big grow" data-ap="${r.id}" style="padding:10px">Duyệt</button></div></div>`).join("")}`);
@@ -302,8 +374,8 @@ function guestSheet(){
 async function openTable(id){
  S.cur=S.tables.find(t=>t.id===id); setTabs();
  if(tg){ tg.BackButton.show(); }
- $("#h-title").textContent=S.cur.name; $("#h-sub").textContent="Chạm món để thêm 1";
- await loadOrder(); renderTable();
+ $("#h-title").textContent=S.cur.name; $("#h-sub").textContent="Chạm món +1 · giữ để nhập số lượng";
+ S.q=""; await Promise.all([loadOrder(), loadMeta()]); renderTable();
 }
 $("#back").onclick=()=>showTables();
 $("#more").onclick=()=>tableMenu();
@@ -320,29 +392,46 @@ function qtyOf(pid){ return S.items.filter(i=>i.product_id===pid).reduce((a,i)=>
 const draftItems=()=>S.items.filter(i=>i.order_status==="draft");
 const ST={confirmed:"đã gửi", preparing:"bếp đang làm", ready:"xong, chờ ra", served:"đã ra"};
 
+function topList(){ const by={}; S.menu.forEach(p=>by[p.id]=p); return (S.mm.top||[]).map(id=>by[id]).filter(Boolean); }
+function menuCats(){ const c=[...new Set(S.menu.map(p=>p.category_name||"Khác"))]; return topList().length? [TOP,...c] : c; }
 function renderTable(){
- const cats=[...new Set(S.menu.map(p=>p.category_name||"Khác"))];
+ const cats=menuCats();
  if(!cats.includes(S.cat)) S.cat=cats[0]||null;
- const list=S.menu.filter(p=>(p.category_name||"Khác")===S.cat);
- $("#main").innerHTML=`<div class="chips">${cats.map(c=>`<button class="${c===S.cat?"on":""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
-  <div class="menu">${list.map(p=>{const q=qtyOf(p.id);return `<button class="it" data-p="${p.id}"><div>${esc(p.name)}</div><div class="p">${money(p.base_price)}</div>${q?`<span class="q">${q}</span>`:""}</button>`}).join("")||'<p class="muted">Chưa có món</p>'}</div>`;
- $$(".chips button").forEach(b=>b.onclick=()=>{ S.cat=b.dataset.c; renderTable(); });
- $$(".it").forEach(b=>b.onclick=()=>tapItem(Number(b.dataset.p), b));
- setTabs(); renderBar();
+ $("#main").innerHTML=`<div class="srch"><input id="q" type="search" placeholder="🔍 Tìm món (gõ không dấu cũng được)" value="${esc(S.q)}" autocomplete="off"><button id="q-x" class="${S.q?"":"hide"}">✕</button></div>
+  <div class="chips" id="chips">${cats.map(c=>`<button class="${c===S.cat&&!S.q?"on":""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+  <div class="menu" id="grid"></div>`;
+ $$("#chips button").forEach(b=>b.onclick=()=>{ S.cat=b.dataset.c; S.q=""; renderTable(); });
+ const q=$("#q");
+ q.oninput=()=>{ S.q=q.value; $("#q-x").classList.toggle("hide",!S.q); $$("#chips button").forEach(b=>b.classList.toggle("on",!S.q&&b.dataset.c===S.cat)); renderGrid(); };
+ $("#q-x").onclick=()=>{ S.q=""; renderTable(); };
+ renderGrid(); setTabs(); renderBar();
+}
+function renderGrid(){
+ const f=fold(S.q).trim(), words=f.split(/\s+/).filter(Boolean);
+ const list= f? S.menu.filter(p=>{ const n=fold(p.name)+" "+fold(p.category_name); return words.every(w=>n.includes(w)); })
+  : S.cat===TOP? topList() : S.menu.filter(p=>(p.category_name||"Khác")===S.cat);
+ $("#grid").innerHTML=list.map(p=>{ const q=qtyOf(p.id), v=metaOf(p.id).img;
+  return `<button class="it${v?" ph":""}" data-p="${p.id}">${v?`<img src="${imgUrl(p.id,v)}" alt="" loading="lazy">`:""}<div class="${v?"tx":""}"><div>${esc(p.name)}</div><div class="p">${priceLabel(p)}</div>${f||S.cat===TOP?`<div class="cat">${esc(p.category_name||"")}</div>`:""}</div>${stockTag(p.id)}${q?`<span class="q">${fq(q)}</span>`:""}</button>`; }).join("")
+  || `<p class="muted">${f? "Không thấy món nào khớp “"+esc(S.q)+"”" : "Chưa có món"}</p>`;
+ $$("#grid .it").forEach(b=>{ const pid=Number(b.dataset.p); bindHold(b, ()=>tapItem(pid,b), ()=>holdItem(pid)); });
 }
 function renderBar(){
  const bar=$("#bar"); bar.classList.remove("hide");
  const total=S.det? S.det.bill_total : 0, dr=draftItems(), sent=S.items.filter(i=>i.order_status!=="draft");
- const line=i=>{ const d=i.order_status==="draft";
-  return `<div class="ln"><div class="n">${esc(i.product_name_snapshot)}${i.variant_name_snapshot?` (${esc(i.variant_name_snapshot)})`:""}<small>${money(i.unit_price)}${i.note?` · <i>${esc(i.note)}</i>`:""}</small></div>
-   ${d?`<button class="nb" data-nt="${i.id}" title="Ghi chú">📝</button><button class="qb" data-m="${i.id}">−</button>`:`<span class="st ${i.status}">${ST[i.status]||esc(i.status)}</span>`}
-   <span class="v">${Number(i.quantity)}</span>${d?`<button class="qb" data-a="${i.id}">+</button>`:""}</div>`; };
+ const line=i=>{ const d=i.order_status==="draft", w=modeOf(i.product_id)!=="unit", u=unitOf(i.product_id);
+  return `<div class="ln"><div class="n">${esc(i.product_name_snapshot)}${i.variant_name_snapshot?` (${esc(i.variant_name_snapshot)})`:""}<small>${money(i.unit_price)}${u?"/"+esc(u):""}${w?` · ${money(i.line_total)}`:""}${i.note?` · <i>${esc(i.note)}</i>`:""}</small></div>
+   ${d?`<button class="nb" data-nt="${i.id}" title="Ghi chú">📝</button>${w?`<button class="qb" data-x="${i.id}">✕</button>`:`<button class="qb" data-m="${i.id}">−</button>`}`:`<span class="st ${i.status}">${ST[i.status]||esc(i.status)}</span>`}
+   <span class="v${d?" ed":""}" ${d?`data-ed="${i.id}"`:""}>${fq(i.quantity)}${u&&w?" "+esc(u):""}</span>${d&&!w?`<button class="qb" data-a="${i.id}">+</button>`:""}</div>`; };
  bar.innerHTML=`<div class="lines">${sent.length&&dr.length?`<div class="sub">Đã gửi</div>`:""}${sent.map(line).join("")}${sent.length&&dr.length?`<div class="sub" style="margin-top:6px">Đang gọi thêm (chưa gửi)</div>`:""}${dr.map(line).join("")}</div>
   <div class="tot"><span>${S.items.length? "Tổng":"Bàn trống"}</span><span>${money(total)}</span></div>
   ${S.det? `<div class="row">${S.kitchenOn&&dr.length?`<button class="fire" id="send-k">🔥 Gửi bếp</button>`:""}<button class="big grow" id="pay">Tính tiền ${money(total)}</button></div>` : ""}`;
  bar.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>changeQty(Number(b.dataset.m),-1));
  bar.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>changeQty(Number(b.dataset.a),+1));
  bar.querySelectorAll("[data-nt]").forEach(b=>b.onclick=()=>noteSheet(S.items.find(i=>i.id===Number(b.dataset.nt))));
+ bar.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{ const it=S.items.find(i=>i.id===Number(b.dataset.x)); if(it) changeQty(it.id,-Number(it.quantity)); });
+ bar.querySelectorAll("[data-ed]").forEach(b=>b.onclick=()=>{ const it=S.items.find(i=>i.id===Number(b.dataset.ed)); if(!it) return;
+  if(modeOf(it.product_id)!=="unit") weightSheet(S.menu.find(p=>p.id===it.product_id)||{id:it.product_id,name:it.product_name_snapshot,base_price:it.unit_price}, it);
+  else qtySheet(it.product_id, it); });
  const p=$("#pay"); if(p) p.onclick=paySheet;
  const k=$("#send-k"); if(k) k.onclick=sendKitchen;
 }
@@ -351,7 +440,7 @@ function renderBar(){
 let chain=Promise.resolve();
 function queue(fn){ chain=chain.then(fn).catch(e=>{ toast(e.message,1); haptic("err"); return reloadTable(); }); return chain; }
 async function reloadSales(){ const s=await api(`/api/v1/webpos/open-sales?branch_id=${B()}`); S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id) S.sales[x.table_id]=x; }); }
-async function reloadTable(){ if(!S.cur) return; await reloadSales(); await loadOrder(); renderTable(); }
+async function reloadTable(){ if(!S.cur) return; await reloadSales(); await loadOrder(); if($("#grid")){ renderGrid(); renderBar(); setTabs(); } else renderTable(); }
 
 async function ensureDraft(){
  if(S.draft) return S.draft.id;
@@ -368,7 +457,70 @@ async function getChoices(pid){
  if(!S.choices[pid]){ const d=await api(`/api/v1/webpos/products/${pid}/choices?branch_id=${B()}`); S.choices[pid]=d.data; }
  return S.choices[pid];
 }
+function holdItem(pid){
+ const p=S.menu.find(x=>x.id===pid); if(!p) return;
+ if(modeOf(pid)!=="unit") return weightSheet(p);
+ qtySheet(pid, draftItems().find(i=>i.product_id===pid && !i.variant_id && !i.note));
+}
+/* nhập số lượng một lần (VD 24 lon bia). it = dòng nháp đang có (đặt lại số lượng) */
+function qtySheet(pid, it){
+ const p=S.menu.find(x=>x.id===pid)||{id:pid,name:it?it.product_name_snapshot:"",base_price:it?it.unit_price:0};
+ const cur=it? Number(it.quantity) : 0;
+ sheet(`<div class="title">${esc(p.name)}</div><div class="sub">${money(p.base_price)} · ${it?`đang gọi ${fq(cur)} (chưa gửi)`:"thêm vào bàn"}</div>
+  <label class="f">${it?"Số lượng mới":"Số lượng thêm"}</label><input id="qs-v" class="big2" inputmode="numeric" value="${it?fq(cur):""}" placeholder="0">
+  <div class="quick">${[2,3,4,5,6,10,12,20,24,48].map(n=>`<button data-n="${n}">${n}</button>`).join("")}</div>
+  <div class="sub" id="qs-t" style="margin-top:8px"></div>
+  <div style="height:10px"></div><button class="big" id="qs-go">${it?"Lưu số lượng":"Thêm vào bàn"}</button>`);
+ const v=$("#qs-v"), upd=()=>{ const n=Math.floor(dec(v.value)); $("#qs-t").textContent= n>0? `Thành tiền: ${money(n*p.base_price)}` : ""; };
+ v.oninput=upd; $$("[data-n]").forEach(b=>b.onclick=()=>{ v.value=b.dataset.n; upd(); }); upd();
+ setTimeout(()=>{ v.focus(); v.select(); },60);
+ $("#qs-go").onclick=async()=>{
+  const n=Math.floor(dec(v.value)); if(n<=0 && !it) return toast("Nhập số lượng",1); if(n>999) return toast("Tối đa 999",1);
+  if(!it){ const ch=await getChoices(pid).catch(()=>({})); if((ch.variants||[]).length||(ch.option_groups||[]).length){ closeSheet(); toast("Món có tùy chọn: chạm từng phần để chọn",1); return choiceSheet(pid,ch); } }
+  closeSheet(); haptic("ok");
+  queue(async()=>{
+   if(it){ if(n>0) await post(`/api/v1/webpos/items/${it.id}/quantity`,{quantity:n}); else await removeLine(it); }
+   else{ const oid=await ensureDraft(); const same=draftItems().find(i=>i.product_id===pid && !i.variant_id && !i.note);
+    if(same) await post(`/api/v1/webpos/items/${same.id}/quantity`,{quantity:Number(same.quantity)+n});
+    else await post(`/api/v1/webpos/orders/${oid}/items`,{product_id:pid,quantity:n}); }
+   await reloadTable();
+  });
+ };
+}
+async function removeLine(it){
+ await post(`/api/v1/webpos/items/${it.id}/remove`,{});
+ if(draftItems().length===1){ const r=await post(`/api/v1/webpos/mini/sessions/${S.sales[S.cur.id].session_id}/drop-empty`); if(r.data.session_closed) toast("Bàn trống lại"); }
+}
+/* món theo cân (nhập số ký, giá/kg hôm nay) hoặc thời giá (nhập giá). it = dòng nháp đang sửa */
+function weightSheet(p, it){
+ const m=modeOf(p.id), u=unitOf(p.id)||"phần", W=m==="weight";
+ const q0=it? Number(it.quantity) : (W? "" : 1), pr0=it? Number(it.unit_price) : (W? Number(p.base_price) : 0);
+ sheet(`<div class="title">${esc(p.name)}</div><div class="sub">${W?`Bán theo cân · giá niêm yết ${money(p.base_price)}/${esc(u)}`:"Thời giá · nhập giá bán lần này"}</div>
+  <label class="f">${W?`Số ${esc(u)} (VD 0,8)`:"Số lượng"}</label><input id="ws-q" class="big2" inputmode="decimal" value="${q0===""?"":fq(q0)}" placeholder="${W?"0,5":"1"}">
+  ${W?`<div class="quick">${["0,3","0,5","0,7","1","1,5","2"].map(n=>`<button data-w="${n}">${n} ${esc(u)}</button>`).join("")}</div>`:""}
+  <label class="f">${W?`Giá 1 ${esc(u)} hôm nay`:"Giá (đồng)"}</label><input id="ws-p" inputmode="numeric" value="${pr0?Math.round(pr0).toLocaleString("vi-VN"):""}" placeholder="VD 350.000">
+  <div class="tot" style="margin-top:12px"><span>Thành tiền</span><span id="ws-t">0đ</span></div>
+  <button class="big" id="ws-go">${it?"Lưu":"Thêm vào bàn"}</button>`);
+ const qi=$("#ws-q"), pi=$("#ws-p"); priceInput(pi);
+ const upd=()=>{ $("#ws-t").textContent=money(dec(qi.value)*num(pi.value)); };
+ qi.oninput=upd; pi.addEventListener("input",upd); $$("[data-w]").forEach(b=>b.onclick=()=>{ qi.value=b.dataset.w; upd(); }); upd();
+ setTimeout(()=>{ (W||!it? qi : pi).focus(); },60);
+ $("#ws-go").onclick=()=>{
+  const q=Math.round(dec(qi.value)*100)/100, price=num(pi.value);
+  if(q<=0) return toast(W?"Nhập số ký":"Nhập số lượng",1); if(q>999) return toast("Số lượng quá lớn",1); if(!price) return toast("Nhập giá",1);
+  closeSheet(); haptic("ok");
+  queue(async()=>{
+   let id=it&&it.id;
+   if(it){ if(q!==Number(it.quantity)) await post(`/api/v1/webpos/items/${id}/quantity`,{quantity:q}); }
+   else{ const oid=await ensureDraft(); const r=await post(`/api/v1/webpos/orders/${oid}/items`,{product_id:p.id,quantity:q}); id=r.data && (r.data.order_item_id||r.data.id||(r.data.item&&r.data.item.id)); }
+   if(!id){ await loadOrder(); const l=draftItems().filter(i=>i.product_id===p.id).pop(); id=l&&l.id; }
+   if(id && price!==Math.round(Number(it? it.unit_price : p.base_price))) await post(`/api/v1/webpos/mini/items/${id}/price`,{unit_price:price});
+   await reloadTable();
+  });
+ };
+}
 function tapItem(pid, el){
+ if(modeOf(pid)!=="unit"){ const p=S.menu.find(x=>x.id===pid); if(p) return weightSheet(p); }
  haptic(); const badge=el.querySelector(".q"); if(badge) badge.textContent=Number(badge.textContent)+1; else el.insertAdjacentHTML("beforeend",'<span class="q">1</span>');
  queue(async()=>{
   const ch=await getChoices(pid);
@@ -544,7 +696,7 @@ async function showKitchen(quiet){
  const byT={}; rows.forEach(r=>{ (byT[r.table_name||"Mang về"]=byT[r.table_name||"Mang về"]||[]).push(r); });
  const NEXT={confirmed:["preparing","Bắt đầu làm"], preparing:["ready","Xong"], ready:["served","Đã ra món"]};
  $("#main").innerHTML=rows.length? Object.entries(byT).map(([t,list])=>`<div class="card"><b>${esc(t)}</b>
-  ${list.map(r=>`<div class="kq"><div class="grow"><b>${Number(r.quantity)} × ${esc(r.product_name)}</b>${r.variant_name?` (${esc(r.variant_name)})`:""}
+  ${list.map(r=>`<div class="kq"><div class="grow"><b>${fq(r.quantity)} × ${esc(r.product_name)}</b>${r.variant_name?` (${esc(r.variant_name)})`:""}
    ${r.note?`<div style="color:#d9480f;font-weight:600">⚠ ${esc(r.note)}</div>`:""}<div class="sub">${r.age_minutes} phút trước · <span class="st ${r.status}">${ST[r.status]||r.status}</span></div></div>
    <button class="b-${r.status}" data-ks="${r.order_item_id}" data-to="${NEXT[r.status][0]}">${NEXT[r.status][1]}</button></div>`).join("")}</div>`).join("")
   : `<div class="card muted">Chưa có món nào chờ bếp. Món chỉ hiện ở đây khi được gán "làm ở bếp" (Quản lý → Món) và đã bấm Gửi bếp.</div>`;
@@ -567,7 +719,7 @@ async function showReport(){
   <div class="kpi"><div>Doanh thu<b>${money(d.net_sales)}</b></div><div>Số bill<b>${d.order_count}</b></div>
    <div>Tiền mặt<b>${money(d.cash_sales)}</b></div><div>Chuyển khoản<b>${money(d.qr_sales)}</b></div>
    <div>Giảm giá<b>${money(d.discount_total)}</b></div><div>Bill TB<b>${money(d.average_ticket)}</b></div></div>
-  <div class="card" style="margin-top:10px"><b>Bán chạy</b>${(d.top_items||[]).map(i=>`<div class="row" style="margin-top:6px"><span class="grow">${Number(i.quantity)} × ${esc(i.product_name)}</span><span>${money(i.revenue)}</span></div>`).join("")||'<div class="muted">Chưa có</div>'}</div>
+  <div class="card" style="margin-top:10px"><b>Bán chạy</b>${(d.top_items||[]).map(i=>`<div class="row" style="margin-top:6px"><span class="grow">${fq(i.quantity)} × ${esc(i.product_name)}</span><span>${money(i.revenue)}</span></div>`).join("")||'<div class="muted">Chưa có</div>'}</div>
   ${S.shift?`<div class="card"><b>Ca đang mở</b><div class="row sub" style="margin-top:6px"><span class="grow">Tiền mặt dự kiến trong két</span><span>${money(S.shift.expected_cash)}</span></div>
    ${can("pos.shift.manage")?`<div style="height:8px"></div><button class="ghost" id="close-shift" style="width:100%">Đóng ca</button>`:""}</div>`:""}
   <button class="ghost" id="logout" style="width:100%;margin-top:6px">Đăng xuất</button>`;
@@ -603,7 +755,7 @@ async function billSheet(x){
  const left=Number(x.paid_total||0)-Number(x.refund_total||0);
  sheet(`<div class="title">${esc(x.table_name||"Mang về")} · ${money(x.grand_total)}</div>
   <div class="sub">${esc(x.order_no)} · ${hm(x.opened_at)}–${x.closed_at?hm(x.closed_at):"…"} · ${esc(x.created_by_name||"")}</div>
-  <div class="card" style="margin-top:10px">${items.filter(i=>!["cancelled","void"].includes(i.status)).map(i=>`<div class="row"><span class="grow">${Number(i.quantity)} × ${esc(i.product_name_snapshot)}${i.note?` <i class="muted">· ${esc(i.note)}</i>`:""}</span><span>${money(i.line_total)}</span></div>`).join("")||'<span class="muted">—</span>'}
+  <div class="card" style="margin-top:10px">${items.filter(i=>!["cancelled","void"].includes(i.status)).map(i=>`<div class="row"><span class="grow">${fq(i.quantity)} × ${esc(i.product_name_snapshot)}${i.note?` <i class="muted">· ${esc(i.note)}</i>`:""}</span><span>${money(i.line_total)}</span></div>`).join("")||'<span class="muted">—</span>'}
    ${Number(x.discount_total)>0?`<div class="row sub" style="margin-top:6px"><span class="grow">Giảm giá</span><span>−${money(x.discount_total)}</span></div>`:""}
    <div class="row sub" style="margin-top:6px"><span class="grow">Đã thu (${esc(x.payment_methods||"")})</span><span>${money(x.paid_total)}</span></div>
    ${Number(x.refund_total)>0?`<div class="row sub"><span class="grow">Đã hoàn</span><span>−${money(x.refund_total)}</span></div>`:""}</div>
@@ -634,7 +786,7 @@ async function showRange(seg){
    $("#rg-l").innerHTML=`<div class="kpi" style="margin-top:6px"><div>Doanh thu<b>${money(T.net_sales)}</b></div><div>Số bill<b>${T.order_count??"—"}</b></div>
     <div>Giảm giá<b>${money(T.discount_total)}</b></div><div>Bill TB<b>${money(T.average_ticket)}</b></div></div>
     <div class="card" style="margin-top:10px"><b>Từng ngày</b>${r.days.slice().reverse().map(d=>`<div style="margin-top:8px"><div class="row"><span class="grow">${new Date(d.date+"T00:00").toLocaleDateString("vi-VN",{weekday:"short",day:"2-digit",month:"2-digit"})}</span><span class="sub">${d.order_count||0} bill</span><b style="margin-left:8px">${money(d.net_sales)}</b></div><div class="dbar" style="width:${Math.round(100*Number(d.net_sales||0)/mx)}%"></div></div>`).join("")}</div>
-    <div class="card"><b>Bán chạy</b>${(T.top_items||[]).slice(0,15).map(i=>`<div class="row" style="margin-top:6px"><span class="grow">${Number(i.quantity)} × ${esc(i.product_name)}</span><span>${money(i.revenue)}</span></div>`).join("")||'<div class="muted">Chưa có</div>'}</div>`;
+    <div class="card"><b>Bán chạy</b>${(T.top_items||[]).slice(0,15).map(i=>`<div class="row" style="margin-top:6px"><span class="grow">${fq(i.quantity)} × ${esc(i.product_name)}</span><span>${money(i.revenue)}</span></div>`).join("")||'<div class="muted">Chưa có</div>'}</div>`;
   }catch(e){ $("#rg-l").textContent=e.message; }
  };
  $("#rg-f").onchange=e=>{ RP.from=e.target.value; load(); }; $("#rg-t").onchange=e=>{ RP.to=e.target.value; load(); };
@@ -656,35 +808,66 @@ function closeShiftSheet(){
 const AD={sub:"menu", menu:null, layout:null};
 async function refreshMenu(){
  const m=await api(`/api/v1/webpos/menu?branch_id=${B()}`);
- S.menu=(m.data||[]).slice().sort((a,b)=>a.id-b.id); S.choices={};
+ S.menu=(m.data||[]).slice(); S.choices={}; await loadMeta();
 }
 async function showAdmin(){
  setTabs(); $("#bar").classList.add("hide");
  $("#h-title").textContent="Quản lý"; $("#h-sub").textContent=`${S.me.full_name} · Quản lý quán`;
  if(!canMenu()&&!canTbl()){ $("#main").innerHTML=`<div class="card muted">Tài khoản này không có quyền quản lý.</div>`; return; }
- const segs=[]; if(canMenu()) segs.push(["menu","🍺 Món"]); if(canTbl()) segs.push(["tables","🪑 Bàn"]); if(isMgr()) segs.push(["staff","👤 NV"],["settings","⚙️ Cài đặt"]);
+ const segs=[]; if(canMenu()) segs.push(["menu","🍺 Món"]); if(canTbl()) segs.push(["tables","🪑 Bàn"]); if(canMenu()) segs.push(["stock","📦 Kho"]); if(isMgr()) segs.push(["staff","👤 NV"],["settings","⚙️ Cài đặt"]);
  if(!segs.some(s=>s[0]===AD.sub)) AD.sub=segs[0][0];
- const seg=`<div class="seg" id="ad-seg">${segs.map(([k,n])=>`<button data-s="${k}" class="${AD.sub===k?"on":""}">${n}</button>`).join("")}</div>`;
+ const seg=`<div class="seg" id="ad-seg">${segs.map(([k,n])=>`<button data-s="${k}" class="${AD.sub===k?"on":""}">${n.replace(" ","<br>")}</button>`).join("")}</div>`;
  try{
-  if(AD.sub==="menu"){ AD.menu=(await api(`/api/v1/webpos/admin/menu?branch_id=${B()}`)).data; renderAdminMenu(seg); }
+  if(AD.sub==="menu"){ AD.menu=(await api(`/api/v1/webpos/admin/menu?branch_id=${B()}`)).data; await loadMeta(); renderAdminMenu(seg); }
+  else if(AD.sub==="stock") await renderStock(seg);
   else if(AD.sub==="tables"){ AD.layout=(await api(`/api/v1/webpos/admin/layout?branch_id=${B()}`)).data; renderAdminTables(seg); }
   else if(AD.sub==="staff") await renderStaff(seg);
   else await renderSettings(seg);
  }catch(e){ $("#main").innerHTML=seg+`<div class="card muted">${esc(e.message)}</div>`; }
- $$("#ad-seg button").forEach(b=>b.onclick=()=>{ AD.sub=b.dataset.s; showAdmin(); });
+ $$("#ad-seg button").forEach(b=>b.onclick=()=>{ AD.sub=b.dataset.s; AD.ord=null; showAdmin(); });
 }
 const catsSorted=()=>(AD.menu.categories||[]).slice().sort((a,b)=>(a.sort_order-b.sort_order)||(a.id-b.id));
-function renderAdminMenu(seg){
- const cats=catsSorted(), prods=(AD.menu.products||[]).slice().sort((a,b)=>a.id-b.id);
+const prodsSorted=()=>(AD.menu.products||[]).slice().sort((a,b)=>((metaOf(a.id).sort??1e9)-(metaOf(b.id).sort??1e9))||(a.id-b.id));
+function adminGroups(){
+ const cats=catsSorted(), prods=prodsSorted();
  const groups=cats.map(c=>({c, list:prods.filter(p=>p.category_id===c.id)}));
  const loose=prods.filter(p=>!cats.some(c=>c.id===p.category_id)); if(loose.length) groups.push({c:{id:null,name:"Chưa có nhóm"}, list:loose});
- $("#main").innerHTML=seg+`<div class="row" style="margin-bottom:10px"><button class="big grow" id="ad-addp">＋ Thêm món</button><button class="ghost" id="ad-addc">＋ Nhóm</button></div>
-  <div class="sub" style="margin-bottom:8px">${prods.filter(p=>p.is_active).length} món đang bán · chạm món để sửa tên, giá, nhóm, báo tạm hết${S.kitchenOn?", gán bếp":""}</div>
+ return groups;
+}
+function renderAdminMenu(seg){
+ if(AD.ord) return renderReorder(seg);
+ const prods=prodsSorted(), groups=adminGroups();
+ const modeTag=p=>{ const m=modeOf(p.id); return m==="weight"?'<span class="tag g">theo cân</span>':m==="open"?'<span class="tag g">thời giá</span>':""; };
+ $("#main").innerHTML=seg+`<div class="row" style="margin-bottom:10px"><button class="big grow" id="ad-addp">＋ Thêm món</button><button class="ghost" id="ad-addc">＋ Nhóm</button><button class="ghost" id="ad-ord">↕ Sắp xếp</button></div>
+  <div class="sub" style="margin-bottom:8px">${prods.filter(p=>p.is_active).length} món đang bán · chạm món để sửa tên, giá, ảnh, cách bán, báo tạm hết${S.kitchenOn?", gán bếp":""}</div>
   ${groups.map(g=>`<div class="card"><b>${esc(g.c.name)}</b> <span class="sub">(${g.list.length})</span>
-   ${g.list.map(p=>`<button class="arow ${p.is_active?"":"off"}" data-pe="${p.id}"><span class="grow">${esc(p.name)}${p.production_station===KITCHEN?'<span class="tag k">bếp</span>':""}${p.is_active?"":'<span class="tag">Tạm hết</span>'}</span><span class="pr">${money(p.base_price)}</span></button>`).join("")||'<div class="sub" style="margin-top:6px">Chưa có món</div>'}</div>`).join("")}`;
+   ${g.list.map(p=>{ const v=metaOf(p.id).img; return `<button class="arow ${p.is_active?"":"off"}" data-pe="${p.id}">${v?`<img class="thumb" src="${imgUrl(p.id,v)}" alt="" loading="lazy">`:""}<span class="grow">${esc(p.name)}${p.production_station===KITCHEN?'<span class="tag k">bếp</span>':""}${modeTag(p)}${p.is_active?"":'<span class="tag">Tạm hết</span>'}</span><span class="pr">${money(p.base_price)}${modeOf(p.id)==="weight"?"/"+esc(unitOf(p.id)):""}</span></button>`; }).join("")||'<div class="sub" style="margin-top:6px">Chưa có món</div>'}</div>`).join("")}`;
  $("#ad-addp").onclick=()=>addProductSheet();
  $("#ad-addc").onclick=addCategorySheet;
+ $("#ad-ord").onclick=()=>{ AD.ord={groups:adminGroups().map(g=>({c:g.c, list:g.list.slice()}))}; renderAdminMenu(seg); };
  $$("[data-pe]").forEach(b=>b.onclick=()=>editProductSheet(prods.find(p=>p.id===Number(b.dataset.pe))));
+}
+/* sắp xếp: ▲▼ đổi chỗ nhóm và món trong nhóm, bấm Lưu mới ghi */
+function renderReorder(seg){
+ const G=AD.ord.groups, swap=(a,i,j)=>{ if(j<0||j>=a.length) return; [a[i],a[j]]=[a[j],a[i]]; };
+ $("#main").innerHTML=seg+`<div class="card" style="background:#fff4e6"><b>↕ Sắp xếp thứ tự</b><div class="sub">Bấm ▲ ▼ để đưa nhóm / món hay bán lên trên. Thứ tự này dùng ở màn gọi món và trang khách quét QR.</div>
+   <div class="row" style="margin-top:10px"><button class="big grow" id="or-save">Lưu thứ tự</button><button class="ghost" id="or-x">Hủy</button></div></div>
+  ${G.map((g,gi)=>`<div class="card"><div class="row"><b class="grow">${esc(g.c.name)}</b>${g.c.id?`<button class="mv" data-cu="${gi}">▲</button><button class="mv" data-cd="${gi}">▼</button>`:""}</div>
+   ${g.list.map((p,pi)=>`<div class="arow"><span class="grow">${esc(p.name)}</span><button class="mv" data-pu="${gi}:${pi}">▲</button><button class="mv" data-pd="${gi}:${pi}">▼</button></div>`).join("")}</div>`).join("")}`;
+ const re=()=>renderReorder(seg);
+ $$("[data-cu]").forEach(b=>b.onclick=()=>{ const i=+b.dataset.cu; if(G[i-1]&&G[i-1].c.id) swap(G,i,i-1); re(); });
+ $$("[data-cd]").forEach(b=>b.onclick=()=>{ const i=+b.dataset.cd; if(G[i+1]&&G[i+1].c.id) swap(G,i,i+1); re(); });
+ $$("[data-pu]").forEach(b=>b.onclick=()=>{ const [g,i]=b.dataset.pu.split(":").map(Number); swap(G[g].list,i,i-1); re(); });
+ $$("[data-pd]").forEach(b=>b.onclick=()=>{ const [g,i]=b.dataset.pd.split(":").map(Number); swap(G[g].list,i,i+1); re(); });
+ $("#or-x").onclick=()=>{ AD.ord=null; showAdmin(); };
+ $("#or-save").onclick=async()=>{
+  try{
+   const cids=G.filter(g=>g.c.id).map(g=>g.c.id), pids=G.flatMap(g=>g.list.map(p=>p.id));
+   if(cids.length) await post("/api/v1/webpos/mini/reorder",{branch_id:B(),kind:"category",ids:cids});
+   if(pids.length) await post("/api/v1/webpos/mini/reorder",{branch_id:B(),kind:"product",ids:pids});
+   AD.ord=null; haptic("ok"); toast("Đã lưu thứ tự"); await refreshMenu(); await showAdmin();
+  }catch(e){ toast(e.message,1); }
+ };
 }
 const priceInput=el=>{ el.oninput=e=>{ const v=num(e.target.value); e.target.value=v? v.toLocaleString("vi-VN"):""; }; };
 function addProductSheet(catId, keepMsg, kitchen){
@@ -720,12 +903,19 @@ function addCategorySheet(){
   try{ await post("/api/v1/webpos/admin/categories",{branch_id:B(),name}); closeSheet(); toast(`Đã thêm nhóm ${name}`); await showAdmin(); }catch(e){ toast(e.message,1); } };
 }
 function editProductSheet(p){
- let active=!!p.is_active;
+ let active=!!p.is_active, mode=modeOf(p.id), img=metaOf(p.id).img||null;
  const cats=catsSorted();
+ const MODES=[["unit","Theo phần / cái"],["weight","Theo cân (kg)"],["open","Thời giá"]];
  const draw=(keep)=>{
   sheet(`<div class="title">Sửa món</div>
+   <div class="imgbox"><img id="ep-img" class="${img?"":"hide"}" src="${img?imgUrl(p.id,img):""}" alt=""><div class="grow">
+    <div class="sub">Ảnh món hiện ở màn gọi món và trang khách quét QR.</div>
+    <div class="row" style="margin-top:6px"><button class="ghost" id="ep-up">📷 ${img?"Đổi ảnh":"Thêm ảnh"}</button>${img?`<button class="ghost" id="ep-del" style="color:var(--bad);border-color:var(--bad)">Xóa ảnh</button>`:""}</div></div></div>
+   <input type="file" id="ep-file" accept="image/*" class="hide">
    <label class="f">Tên món</label><input id="ep-name" value="${esc(keep?keep.name:p.name)}">
-   <label class="f">Giá bán (đồng)</label><input id="ep-price" inputmode="numeric" value="${keep?keep.price:Math.round(p.base_price).toLocaleString("vi-VN")}">
+   <label class="f">Cách bán</label><div class="seg" id="ep-mode">${MODES.map(([k,n])=>`<button data-md="${k}" class="${mode===k?"on":""}">${n}</button>`).join("")}</div>
+   <div class="sub">${mode==="weight"?"Lúc gọi món nhập số ký (VD 0,8 kg), giá dưới đây là giá 1 kg, đổi được theo ngày.":mode==="open"?"Lúc gọi món nhập giá bán lần đó (hải sản thời giá). Giá dưới đây chỉ để tham khảo.":"Chạm món +1 phần."}</div>
+   <label class="f">${mode==="weight"?"Giá 1 kg (đồng)":"Giá bán (đồng)"}</label><input id="ep-price" inputmode="numeric" value="${keep?keep.price:Math.round(p.base_price).toLocaleString("vi-VN")}">
    <label class="f">Nhóm</label><select id="ep-cat">${cats.map(c=>`<option value="${c.id}" ${(keep?keep.cat:p.category_id)===c.id?"selected":""}>${esc(c.name)}</option>`).join("")}</select>
    <label class="chk"><input type="checkbox" id="ep-k" ${(keep?keep.k:p.production_station===KITCHEN)?"checked":""}> 🔥 Món làm ở bếp</label>
    <div class="seg"><button data-a="1" class="${active?"on":""}">✅ Đang bán</button><button data-a="0" class="${active?"":"on"}">⛔ Tạm hết</button></div>
@@ -733,13 +923,24 @@ function editProductSheet(p){
    <div style="height:12px"></div><button class="big" id="ep-go">Lưu</button>`);
   priceInput($("#ep-price"));
   const snap=()=>({name:$("#ep-name").value, price:$("#ep-price").value, cat:Number($("#ep-cat").value), k:$("#ep-k").checked});
-  $$(".seg [data-a]").forEach(b=>b.onclick=()=>{ const s=snap(); active=b.dataset.a==="1"; draw(s); });
+  $$("#sheet-in [data-a]").forEach(b=>b.onclick=()=>{ const s=snap(); active=b.dataset.a==="1"; draw(s); });
+  $$("[data-md]").forEach(b=>b.onclick=()=>{ const s=snap(); mode=b.dataset.md; draw(s); });
+  $("#ep-up").onclick=()=>$("#ep-file").click();
+  $("#ep-file").onchange=async e=>{
+   const f=e.target.files[0]; e.target.value=""; if(!f) return; const s=snap();
+   $("#ep-up").classList.add("loading");
+   try{ const d=await uploadImg(`/api/v1/webpos/mini/products/${p.id}/image`, f, {branch_id:B()}); img=d.img; S.mm.meta[p.id]={...metaOf(p.id), img}; haptic("ok"); toast("Đã lưu ảnh món"); draw(s); }
+   catch(er){ toast(er.message,1); $("#ep-up") && $("#ep-up").classList.remove("loading"); }
+  };
+  const del=$("#ep-del"); if(del) del.onclick=async()=>{ if(!confirm("Xóa ảnh món này?")) return; const s=snap();
+   try{ await post(`/api/v1/webpos/mini/products/${p.id}/image/remove`,{branch_id:B()}); img=null; S.mm.meta[p.id]={...metaOf(p.id), img:null}; toast("Đã xóa ảnh"); draw(s); }catch(er){ toast(er.message,1); } };
   $("#ep-go").onclick=async()=>{ const s=snap(), price=num(s.price), name=s.name.trim(); if(!price) return toast("Nhập giá",1); if(!name) return toast("Nhập tên",1);
    try{
     if(price!==Math.round(p.base_price) || active!==!!p.is_active) await patch(`/api/v1/webpos/admin/products/${p.id}`,{branch_id:B(),base_price:price,is_active:active});
     const ed={}; if(name!==p.name) ed.name=name; if(s.cat!==p.category_id) ed.category_id=s.cat;
     if(s.k!==(p.production_station===KITCHEN)) ed.production_station=s.k?KITCHEN:"";
     if(Object.keys(ed).length) await post(`/api/v1/webpos/mini/products/${p.id}/edit`,{branch_id:B(),...ed});
+    if(mode!==modeOf(p.id)) await post(`/api/v1/webpos/mini/products/${p.id}/meta`,{branch_id:B(),sell_mode:mode,unit_label:mode==="weight"?"kg":null});
     closeSheet(); toast(`Đã lưu ${name}`); await refreshMenu(); await showAdmin(); }catch(e){ toast(e.message,1); } };
  };
  draw();
@@ -797,6 +998,78 @@ function printQR(tbs){
   <div class="g">${tbs.map(t=>`<div class="c"><img src="${logoUrl(B())}" onerror="this.remove()" style="max-height:48px;width:auto;max-width:70%;display:block;margin:0 auto 4px"><b>${esc(t.name)}</b><img src="/api/v1/webpos/guest-qr-image/${t.id}"><small>Quét mã để xem menu và gọi món</small></div>`).join("")}</div>`);
  w.document.close();
 }
+/* ---------- kho bia / nước (THIP_POS_MINI_V5) ---------- */
+async function renderStock(seg){
+ const [d]=await Promise.all([api(`/api/v1/webpos/mini/stock?branch_id=${B()}`), loadMeta()]);
+ const st=d.data, items=(st.items||[]).slice().sort((a,b)=>a.name.localeCompare(b.name,"vi"));
+ const cls=x=>x.qty==null?"":x.qty<=0?"out":(x.low!=null&&x.qty<=x.low?"low":"");
+ const nLow=items.filter(x=>cls(x)).length;
+ $("#main").innerHTML=seg+`<div class="card"><b>📦 Kho bia, nước</b><div class="sub">Nhập hàng, kiểm kho, báo sắp hết. Món đã gửi bếp hoặc đã tính tiền tự trừ kho. Hết số vẫn bán được (không chặn), chỉ hiện cảnh báo.</div>
+   <div style="height:10px"></div><button class="big" id="sk-add">＋ Theo dõi kho thêm món</button></div>
+  ${items.length?`<div class="card">${nLow?`<div class="tag" style="margin:0 0 6px;display:inline-block">${nLow} món sắp hết / hết</div>`:""}
+   ${items.map(x=>`<div class="stk"><button class="grow" data-sc="${x.product_id}" style="text-align:left;background:none;color:var(--tx);padding:0"><b>${esc(x.name)}</b><div class="sub">${x.low!=null?`báo khi còn ≤ ${fq(x.low)}`:"chưa đặt mức báo"} · đã bán ${fq(x.sold)} từ lần kiểm</div></button>
+    <span class="n ${cls(x)}">${x.qty==null?"—":fq(x.qty)}</span><button class="ghost" data-si="${x.product_id}">＋ Nhập</button><button class="ghost" data-sk="${x.product_id}">Kiểm</button></div>`).join("")}</div>`
+   :`<div class="card muted">Chưa theo dõi món nào. Bấm “Theo dõi kho thêm món”, chọn bia / nước và nhập số đang có.</div>`}
+  ${(st.moves||[]).length?`<div class="card"><b>Nhập / kiểm gần đây</b>${st.moves.slice(0,15).map(m=>`<div class="row" style="margin-top:6px"><span class="grow">${m.kind==="IN"?`Nhập +${fq(m.quantity)}`:`Kiểm còn ${fq(m.quantity)}`} · ${esc(m.name)}${m.note?` <i class="muted">· ${esc(m.note)}</i>`:""}</span><span class="sub">${new Date(m.created_at).toLocaleString("vi-VN",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}${m.full_name?" · "+esc(m.full_name):""}</span></div>`).join("")}</div>`:""}`;
+ const by=id=>items.find(x=>x.product_id===Number(id));
+ $("#sk-add").onclick=()=>trackSheet(items);
+ $$("[data-si]").forEach(b=>b.onclick=()=>moveSheet(by(b.dataset.si),"IN"));
+ $$("[data-sk]").forEach(b=>b.onclick=()=>moveSheet(by(b.dataset.sk),"COUNT"));
+ $$("[data-sc]").forEach(b=>b.onclick=()=>stockCfgSheet(by(b.dataset.sc)));
+}
+function trackSheet(items){
+ const has=new Set(items.map(x=>x.product_id)), pool=S.menu.filter(p=>!has.has(p.id) && modeOf(p.id)==="unit");
+ let pick=null;
+ const draw=f=>{
+  const ff=fold(f||""), list=pool.filter(p=>!ff||fold(p.name).includes(ff)).slice(0,30);
+  sheet(`<div class="title">Theo dõi kho món</div>
+   ${pick?`<div class="card" style="margin-top:8px"><b>${esc(pick.name)}</b> <button class="ghost" id="tk-chg" style="padding:4px 8px;margin-left:6px">Đổi</button></div>
+    <label class="f">Số đang có trong kho (đếm thực tế)</label><input id="tk-q" class="big2" inputmode="decimal" placeholder="VD 48">
+    <label class="f">Báo sắp hết khi còn</label><input id="tk-low" inputmode="decimal" placeholder="VD 12">
+    <div style="height:12px"></div><button class="big" id="tk-go">Bắt đầu theo dõi</button>`
+   :`<input id="tk-f" placeholder="🔍 Tìm món (VD tiger)" value="${esc(f||"")}" style="margin-top:8px">
+    <div style="margin-top:6px">${list.map(p=>`<button class="opt" data-tp="${p.id}">${esc(p.name)} <span class="muted">· ${esc(p.category_name||"")}</span></button>`).join("")||'<div class="muted" style="margin-top:8px">Không còn món nào để thêm</div>'}</div>`}`);
+  if(!pick){ const fi=$("#tk-f"); fi.oninput=()=>{ const v=fi.value; draw(v); const n=$("#tk-f"); n.focus(); n.setSelectionRange(v.length,v.length); };
+   $$("[data-tp]").forEach(b=>b.onclick=()=>{ pick=pool.find(p=>p.id===Number(b.dataset.tp)); draw(); setTimeout(()=>$("#tk-q").focus(),60); }); return; }
+  $("#tk-chg").onclick=()=>{ pick=null; draw(); };
+  $("#tk-go").onclick=async()=>{
+   const qv=$("#tk-q").value.trim(), lv=$("#tk-low").value.trim(); if(qv==="") return toast("Nhập số đang có",1);
+   try{ await post(`/api/v1/webpos/mini/products/${pick.id}/meta`,{branch_id:B(),stock_track:true,stock_low:lv===""?null:dec(lv)});
+    await post("/api/v1/webpos/mini/stock/move",{branch_id:B(),product_id:pick.id,kind:"COUNT",quantity:dec(qv),note:"Bắt đầu theo dõi"});
+    closeSheet(); haptic("ok"); toast(`Đã theo dõi kho ${pick.name}`); showAdmin(); }catch(e){ toast(e.message,1); }
+  };
+ };
+ draw();
+}
+function moveSheet(x, kind){
+ const IN=kind==="IN";
+ sheet(`<div class="title">${IN?"Nhập hàng":"Kiểm kho"} · ${esc(x.name)}</div><div class="sub">Hiện còn (máy tính): <b>${x.qty==null?"—":fq(x.qty)}</b></div>
+  <label class="f">${IN?"Số lượng nhập thêm":"Số đếm thực tế trong kho"}</label><input id="mv-q" class="big2" inputmode="decimal" placeholder="0">
+  ${IN?`<div class="quick">${[6,12,20,24,48,72,96].map(n=>`<button data-mq="${n}">${n}</button>`).join("")}</div>`:`<div class="sub" style="margin-top:6px">Lưu xong, số trong máy đặt lại đúng bằng số đếm. Chênh lệch (vỡ, uống, thất thoát) ghi vào lịch sử.</div>`}
+  <label class="f">Ghi chú (không bắt buộc)</label><input id="mv-n" placeholder="${IN?"VD 2 thùng, đại lý Hùng":"VD kiểm cuối ca"}">
+  <div style="height:12px"></div><button class="big" id="mv-go">${IN?"Lưu nhập hàng":"Lưu kiểm kho"}</button>`);
+ $$("[data-mq]").forEach(b=>b.onclick=()=>{ $("#mv-q").value=b.dataset.mq; });
+ setTimeout(()=>$("#mv-q").focus(),60);
+ $("#mv-go").onclick=async()=>{
+  const v=$("#mv-q").value.trim(); if(v==="" || (IN && dec(v)<=0)) return toast("Nhập số lượng",1);
+  try{ const r=await post("/api/v1/webpos/mini/stock/move",{branch_id:B(),product_id:x.product_id,kind,quantity:dec(v),note:$("#mv-n").value.trim()||null});
+   closeSheet(); haptic("ok");
+   const diff=(!IN && r.data.before!=null)? dec(v)-r.data.before : null;
+   toast(IN? `Đã nhập. ${x.name} còn ${fq(r.data.qty)}` : `Đã kiểm. ${x.name} còn ${fq(r.data.qty)}${diff?` (lệch ${diff>0?"+":""}${fq(diff)})`:""}`);
+   showAdmin(); }catch(e){ toast(e.message,1); }
+ };
+}
+function stockCfgSheet(x){
+ sheet(`<div class="title">${esc(x.name)}</div>
+  <label class="f">Báo sắp hết khi còn</label><input id="sc-low" inputmode="decimal" value="${x.low==null?"":fq(x.low)}" placeholder="VD 12">
+  <div style="height:12px"></div><button class="big" id="sc-go">Lưu</button>
+  <div style="height:8px"></div><button class="ghost" id="sc-off" style="width:100%;color:var(--bad);border-color:var(--bad)">Ngừng theo dõi kho món này</button>`);
+ $("#sc-go").onclick=async()=>{ const v=$("#sc-low").value.trim();
+  try{ await post(`/api/v1/webpos/mini/products/${x.product_id}/meta`,{branch_id:B(),stock_low:v===""?null:dec(v)}); closeSheet(); toast("Đã lưu"); showAdmin(); }catch(e){ toast(e.message,1); } };
+ $("#sc-off").onclick=async()=>{ if(!confirm(`Ngừng theo dõi kho ${x.name}?`)) return;
+  try{ await post(`/api/v1/webpos/mini/products/${x.product_id}/meta`,{branch_id:B(),stock_track:false}); closeSheet(); toast("Đã ngừng theo dõi"); showAdmin(); }catch(e){ toast(e.message,1); } };
+}
+
 async function renderStaff(seg){
  const list=(await api(`/api/v1/webpos/mini/staff?branch_id=${B()}`)).data||[];
  const RL={CASHIER:"Thu ngân",STAFF:"Phục vụ",MANAGER:"Quản lý",OWNER:"Chủ"};
@@ -836,8 +1109,10 @@ function staffSheet(u){
  const o=$("#su-open"); if(o) o.onclick=()=>st(true);
 }
 async function renderSettings(seg){
- const [bk,kc]=await Promise.all([api(`/api/v1/webpos/payment-print/settings?branch_id=${B()}`), api(`/api/v1/webpos/kitchen-routing?branch_id=${B()}`)]);
- const b=bk.data||{}, k=kc.data||{};
+ const [bk,kc,rs]=await Promise.all([api(`/api/v1/webpos/payment-print/settings?branch_id=${B()}`), api(`/api/v1/webpos/kitchen-routing?branch_id=${B()}`),
+  api(`/api/v1/webpos/mini/report-settings?branch_id=${B()}`).catch(()=>({data:null}))]);
+ const b=bk.data||{}, k=kc.data||{}, R=rs.data||null;
+ const pad=n=>String(n).padStart(2,"0");
  const known=BANKS.some(x=>x[0]===b.bank_bin);
  $("#main").innerHTML=seg+`<div class="card"><b>🖼 Logo quán</b><div class="sub">Hiện ở đầu app, màn đăng nhập, hóa đơn in và trang khách quét QR gọi món. Nên dùng ảnh vuông, nền trắng hoặc trong suốt.</div>
    <div class="logobox" id="lg-box"><img id="lg-img" class="hide" alt=""><span id="lg-none">Chưa có logo</span></div>
@@ -855,7 +1130,25 @@ async function renderSettings(seg){
    <label class="chk"><input type="checkbox" id="st-k" ${k.enabled&&(k.stations||[]).some(x=>x.code===KITCHEN&&x.is_active)?"checked":""}> Dùng màn hình Bếp</label></div>
   <div class="card"><b>📱 Khách tự gọi món bằng mã QR</b><div class="sub">In mã dán lên bàn. Khách quét → chọn món → gửi; nhân viên thấy 🔔 ở tab Bàn và bấm Duyệt.</div>
    <div style="height:8px"></div><button class="ghost" id="st-qr" style="width:100%">🖨 In mã QR tất cả bàn</button></div>
+  <div class="card"><b>📨 Báo cáo cuối ngày qua Telegram</b><div class="sub">Tới giờ hẹn, bot THIP tự nhắn: doanh thu, số bill, tiền mặt / chuyển khoản, món bán chạy, hàng sắp hết, bàn chưa tính tiền.</div>
+   <label class="f">Chat id Telegram (dãy số)</label><input id="tg-chat" inputmode="numeric" value="${esc(R?R.chat_id:"")}" placeholder="VD 7592371365">
+   <div class="sub">Trước tiên mở bot THIP trên Telegram, bấm Start. Chat id: nhắn /start cho @userinfobot sẽ thấy dãy số “Id”. Gửi vào nhóm: thêm bot THIP vào nhóm, chat id nhóm bắt đầu bằng -100.</div>
+   <label class="f">Giờ gửi</label><input id="tg-time" type="time" value="${R?pad(R.send_hour)+":"+pad(R.send_minute):"23:00"}">
+   <label class="chk"><input type="checkbox" id="tg-on" ${!R||R.is_active?"checked":""}> Gửi hằng ngày</label>
+   <div class="row"><button class="big grow" id="tg-save">Lưu</button><button class="ghost" id="tg-test">Gửi thử ngay</button></div>
+   <pre id="tg-prev" class="hide" style="white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.45;background:var(--bg);padding:10px;border-radius:10px;margin:10px 0 0"></pre></div>
   <button class="ghost" id="logout2" style="width:100%">Đăng xuất</button>`;
+ $("#tg-save").onclick=async()=>{
+  const chat=$("#tg-chat").value.trim(), [h,m]=($("#tg-time").value||"23:00").split(":").map(Number);
+  if(!chat) return toast("Nhập chat id",1);
+  try{ await post("/api/v1/webpos/mini/report-settings",{branch_id:B(),chat_id:chat,send_hour:h,send_minute:m,is_active:$("#tg-on").checked});
+   haptic("ok"); toast($("#tg-on").checked? `Đã lưu. Mỗi ngày ${pad(h)}:${pad(m)} bot sẽ gửi báo cáo` : "Đã lưu (đang tắt gửi)"); }catch(e){ toast(e.message,1); }
+ };
+ $("#tg-test").onclick=async()=>{
+  $("#tg-test").classList.add("loading");
+  try{ const r=await post("/api/v1/webpos/mini/report-test",{branch_id:B()}); const p=$("#tg-prev"); p.textContent=r.data.text; p.classList.remove("hide"); haptic("ok"); toast("Đã gửi thử, anh xem Telegram"); }
+  catch(e){ toast(e.message,1); } finally{ $("#tg-test").classList.remove("loading"); }
+ };
  const li=$("#lg-img");
  li.onload=()=>{ li.classList.remove("hide"); $("#lg-none").classList.add("hide"); $("#lg-del").classList.remove("hide"); };
  li.onerror=()=>{ li.classList.add("hide"); $("#lg-none").classList.remove("hide"); $("#lg-del").classList.add("hide"); };
