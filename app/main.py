@@ -18,6 +18,9 @@ from app.pos_routes import router as pos_router
 # THIP_WEB_POS_ROUTER_V1
 from app.web_pos_routes import router as web_pos_router
 app.include_router(web_pos_router)
+# THIP_POS_MINI_EXT_V1: API bổ sung cho Mini App
+from app.pos_mini_ext import router as pos_mini_ext_router
+app.include_router(pos_mini_ext_router)
 # Legacy actor_user_id routes disabled
 
 @app.get("/health")
