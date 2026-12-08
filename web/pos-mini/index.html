@@ -71,6 +71,12 @@ main{padding:12px 12px 120px}
 .big{width:100%;padding:13px;background:var(--ac);color:var(--act);font-weight:700;font-size:16px}
 .ghost{padding:9px 12px;background:transparent;color:var(--ac);border:1px solid var(--ac)}
 .fire{padding:13px 12px;background:#fff4e6;color:#d9480f;font-weight:700;border:1px solid #ffc078}
+/* THIP_MINI_UX8_V1 */
+.fire.wide{width:100%;font-size:17px;padding:15px;margin-bottom:10px;border-width:2px}
+body.kb .bar{visibility:hidden}
+.kdish{display:inline-block;background:#fff3bf;border-radius:8px;padding:3px 10px;color:#1a1a1a}
+.kbtns{display:flex;flex-direction:column;gap:6px}
+.kbtn.done{background:#2f9e44;color:#fff}
 .lines{max-height:34vh;overflow:auto;margin-bottom:8px}
 .ln{display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line)}
 .ln .n{flex:1;min-width:0}
@@ -445,7 +451,7 @@ function renderBar(){
    <span class="v${d?" ed":""}" ${d?`data-ed="${i.id}"`:""}>${fq(i.quantity)}${u&&w?" "+esc(u):""}</span>${d&&!w?`<button class="qb" data-a="${i.id}">+</button>`:""}</div>`; };
  bar.innerHTML=`<div class="lines">${sent.length&&dr.length?`<div class="sub">Đã gửi</div>`:""}${sent.map(line).join("")}${sent.length&&dr.length?`<div class="sub" style="margin-top:6px">Đang gọi thêm (chưa gửi)</div>`:""}${dr.map(line).join("")}</div>
   <div class="tot"><span>${S.items.length? "Tổng":"Bàn trống"}</span><span>${money(total)}</span></div>
-  ${S.det? `<div class="row">${S.kitchenOn&&dr.length?`<button class="fire" id="send-k">🔥 Gửi bếp</button>`:""}<button class="big grow" id="pay">Tính tiền ${money(total)}</button></div>` : ""}`;
+  ${S.det? `${S.kitchenOn&&dr.length?`<button class="fire wide" id="send-k">🔥 Gửi bếp (${dr.length} món)</button>`:""}<button class="big" id="pay">Tính tiền ${money(total)}</button>` : ""}`;
  bar.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>changeQty(Number(b.dataset.m),-1));
  bar.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>changeQty(Number(b.dataset.a),+1));
  bar.querySelectorAll("[data-nt]").forEach(b=>b.onclick=()=>noteSheet(S.items.find(i=>i.id===Number(b.dataset.nt))));
@@ -455,7 +461,19 @@ function renderBar(){
   else qtySheet(it.product_id, it); });
  const p=$("#pay"); if(p) p.onclick=paySheet;
  const k=$("#send-k"); if(k) k.onclick=sendKitchen;
+ fixBar();
 }
+/* THIP_MINI_UX8_V1: giữ thanh tính tiền dính đáy màn hình (iPhone hay lệch sau khi đóng bàn phím) + chừa chỗ cho món cuối */
+function fixBar(){
+ const bar=$("#bar"), m=$("main"), vv=window.visualViewport; if(!bar) return;
+ const off=vv? Math.max(0, Math.round(window.innerHeight-vv.height-vv.offsetTop)) : 0;
+ bar.style.bottom=(off>0&&off<80? off : 0)+"px";
+ document.body.classList.toggle("kb", off>=80);   // bàn phím đang mở: tạm ẩn thanh cho khỏi che món
+ if(m) m.style.paddingBottom=(bar.classList.contains("hide")? 120 : bar.offsetHeight+24)+"px";
+}
+if(window.visualViewport){ visualViewport.addEventListener("resize",fixBar); visualViewport.addEventListener("scroll",fixBar); }
+document.addEventListener("focusout",()=>setTimeout(fixBar,300));
+document.addEventListener("touchstart",e=>{ const q=$("#q"); if(q&&document.activeElement===q&&!e.target.closest("#q")) q.blur(); },{passive:true});
 
 /* các thao tác ghi xếp hàng lần lượt để 2 lần chạm nhanh không đụng nhau */
 let chain=Promise.resolve();
@@ -662,7 +680,7 @@ function paySheet(){
   $$(".seg button").forEach(b=>b.onclick=()=>{ method=b.dataset.m; draw(); });
   const dg=$("#dc-go"); if(dg) dg.onclick=async()=>{ const v=num($("#dc").value); if(!v) return;
    try{ await post(`/api/v1/webpos/orders/${disc.id}/discount`,{discount_type:"AMOUNT",discount_value:v,reason:"Giảm tại bàn (mini app)"}); await loadOrder(); closeSheet(); renderBar(); paySheet(); }catch(e){ toast(e.message,1); } };
-  $("#pay-go").onclick=()=>doPay(method);
+  $("#pay-go").onclick=()=>{ if(method==="CASH"&&!confirm(`Xác nhận ĐÃ THU ${money(d.outstanding)} tiền mặt của ${S.cur.name}?`)) return; doPay(method); };
  };
  draw();
 }
@@ -742,7 +760,9 @@ async function showKitchen(quiet){
  <div class="row" style="gap:8px;margin-bottom:8px;align-items:center">
   <span class="grow sub" style="font-size:14px"><b>${cnt("confirmed")}</b> chờ · <b>${cnt("preparing")}</b> đang làm · <b>${cnt("ready")}</b> xong chờ ra</span>
   ${KS.audio?`<span class="sub">🔔 Chuông bật</span>`:`<button class="ghost" id="k-bell" style="padding:8px 12px">🔔 Bật chuông</button>`}</div>`;
- const btn=r=>`<button class="b-${r.status} kbtn" data-ks="${r.order_item_id}" data-to="${NEXT[r.status][0]}">${NEXT[r.status][1]}</button>`;
+ // THIP_MINI_UX8_V1: thêm nút "✅ Đã làm" (chuyển thẳng sang xong chờ ra món)
+ const DONE={confirmed:"preparing,ready", preparing:"ready"};
+ const btn=r=>`<div class="kbtns"><button class="b-${r.status} kbtn" data-ks="${r.order_item_id}" data-to="${NEXT[r.status][0]}">${NEXT[r.status][1]}</button>${r.status==="confirmed"?`<button class="kbtn done" data-ks="${r.order_item_id}" data-to="${DONE.confirmed}">✅ Đã làm</button>`:""}</div>`;
  const ageSt=r=>`<span class="${isLate(r)?"klate":""}">${r.age_minutes} phút</span> · <span class="st ${r.status}">${ST[r.status]||r.status}</span>`;
  const dname=r=>`${esc(r.product_name)}${r.variant_name?` (${esc(r.variant_name)})`:""}`;
  let body="";
@@ -756,27 +776,28 @@ async function showKitchen(quiet){
     g.sort((a,b)=>b.age_minutes-a.age_minutes);
     const tot=g.reduce((s,r)=>s+Number(r.quantity),0), lo=ORD.find(s=>g.some(r=>r.status===s));
     const todo=g.filter(r=>r.status===lo), tq=todo.reduce((s,r)=>s+Number(r.quantity),0);
-    body+=`<div class="card kcard${g.some(isLate)?" late":""}"><div class="kt">${fq(tot)} × ${dname(g[0])}</div>
+    body+=`<div class="card kcard${g.some(isLate)?" late":""}"><div class="kt"><span class="kdish">${fq(tot)} × ${dname(g[0])}</span></div>
      ${n?`<div class="knote">⚠ ${esc(g[0].note)}</div>`:""}
      ${g.map(r=>`<div class="kq"><div class="grow"><div class="kn">${esc(r.table_name||"Mang về")} · ${fq(r.quantity)}</div><div class="sub">${ageSt(r)}</div></div>${btn(r)}</div>`).join("")}
-     ${g.length>1?`<button class="b-${lo} kbtn" style="width:100%;margin-top:8px" data-kg="${todo.map(r=>r.order_item_id).join(",")}" data-to="${NEXT[lo][0]}">${NEXT[lo][1]} cả ${fq(tq)} phần</button>`:""}</div>`;
+     ${g.length>1?`<button class="b-${lo} kbtn" style="width:100%;margin-top:8px" data-kg="${todo.map(r=>r.order_item_id).join(",")}" data-to="${NEXT[lo][0]}">${NEXT[lo][1]} cả ${fq(tq)} phần</button>`:""}
+     ${g.length>1&&lo==="confirmed"?`<button class="kbtn done" style="width:100%;margin-top:6px" data-kg="${todo.map(r=>r.order_item_id).join(",")}" data-to="${DONE.confirmed}">✅ Đã làm cả ${fq(tq)} phần</button>`:""}</div>`;
    });
   });
  } else {
   const byT={}; rows.forEach(r=>{ const k=r.table_name||"Mang về"; (byT[k]=byT[k]||[]).push(r); });
   body=Object.entries(byT).sort((a,b)=>maxAge(b[1])-maxAge(a[1])).map(([t,list])=>`<div class="card kcard${list.some(isLate)?" late":""}"><div class="kt">${esc(t)}</div>
-   ${list.map(r=>`<div class="kq"><div class="grow"><div class="kn">${fq(r.quantity)} × ${dname(r)}</div>
+   ${list.map(r=>`<div class="kq"><div class="grow"><div class="kn"><span class="kdish">${fq(r.quantity)} × ${dname(r)}</span></div>
     ${r.note?`<div class="knote">⚠ ${esc(r.note)}</div>`:""}<div class="sub">${ageSt(r)}</div></div>${btn(r)}</div>`).join("")}</div>`).join("");
  }
  $("#main").innerHTML=bar+(rows.length? body
   : `<div class="card muted" style="text-align:center;padding:28px 12px;font-size:16px">✅ Hết món chờ.<div class="sub" style="margin-top:6px">Món chỉ hiện ở đây khi được gán "làm ở bếp" (Quản lý → Món) và đã bấm Gửi bếp.</div></div>`)+out;
  $$("[data-km]").forEach(b=>b.onclick=()=>{ localStorage.setItem("pm_kmode",b.dataset.km); showKitchen(true); });
  $$("[data-kg]").forEach(b=>b.onclick=async()=>{ b.classList.add("loading");
-  try{ for(const id of b.dataset.kg.split(",")) await post(`/api/v1/webpos/items/${id}/status`,{target_status:b.dataset.to}); haptic(); }catch(e){ toast(e.message,1); }
+  try{ for(const id of b.dataset.kg.split(",")) for(const to of b.dataset.to.split(",")) await post(`/api/v1/webpos/items/${id}/status`,{target_status:to}); haptic(); }catch(e){ toast(e.message,1); }
   showKitchen(true); });
  const bell=$("#k-bell"); if(bell) bell.onclick=()=>{ try{ KS.audio=new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} kWake(); kBeep(); showKitchen(true); };
  if(out) $("#logout").onclick=logout;
- $$("[data-ks]").forEach(b=>b.onclick=async()=>{ b.classList.add("loading"); try{ await post(`/api/v1/webpos/items/${b.dataset.ks}/status`,{target_status:b.dataset.to}); haptic(); showKitchen(true); }catch(e){ toast(e.message,1); b.classList.remove("loading"); } });
+ $$("[data-ks]").forEach(b=>b.onclick=async()=>{ b.classList.add("loading"); try{ for(const to of b.dataset.to.split(",")) await post(`/api/v1/webpos/items/${b.dataset.ks}/status`,{target_status:to}); haptic(); showKitchen(true); }catch(e){ toast(e.message,1); b.classList.remove("loading"); } });
 }
 setInterval(()=>{ if(S.me && S.tab==="kitchen" && !$("#app").classList.contains("hide") && $("#sheet").classList.contains("hide") && !document.hidden) showKitchen(true); }, 8000);
 
