@@ -4761,6 +4761,28 @@ def payment_print_mark_printed(
     }
 
 
+def _b9_head(m):  # THIP_MINI_BILL9_V1
+    out = ""
+    if m.get("reopen"):
+        out += ("<div class='center' style='font-weight:900;margin-top:4px'>BILL ĐÃ SỬA"
+                + (f" lần {m['reopen']}" if m["reopen"] > 1 else "") + f" · {_thip_rcpt_time(m.get('reopen_at'))}</div>")
+    if m.get("reprint"):
+        out += f"<div class='center' style='font-weight:900;font-size:15px;border:1px solid #111;margin-top:4px;padding:2px'>BẢN IN LẠI lần {int(m['reprint'])}</div>"
+    return out
+
+
+def _b9_refunds(m):  # THIP_MINI_BILL9_V1
+    import html as _h
+    rows = ""
+    for r in m.get("refunds") or []:
+        rows += (f"<div class='row'><span>Hoàn ({_h.escape(str(r.get('method') or ''))})</span><strong>-{float(r['amount']):,.0f}đ</strong></div>"
+                 f"<div class='note'>{_h.escape(str(r.get('reason') or ''))}</div>")
+    if rows:
+        tot = sum(float(r["amount"]) for r in m["refunds"])
+        rows += f"<div class='row'><span>Đã hoàn tổng</span><strong>-{tot:,.0f}đ</strong></div>"
+    return rows
+
+
 @router.get(
     "/pos/payment-print/session/{session_id}/receipt"
 )
@@ -4768,6 +4790,7 @@ def payment_print_receipt_page(
     session_id: int,
     request: Request,
     autoprint: int = 0,
+    reprint: int = 0,
 ):
     from fastapi.responses import HTMLResponse
     import html
@@ -4805,6 +4828,12 @@ def payment_print_receipt_page(
                 "receipt_width_mm"
             ]
 
+            # THIP_MINI_BILL9_V1
+            from app.pos_mini_ext import receipt_marks as _b9_marks, log_reprint as _b9_rep
+            if reprint:
+                _b9_rep(conn, session_id, user["user_id"])
+            b9=_b9_marks(conn, session_id)
+
     except PermissionError as exc:
         _permission_error(exc)
 
@@ -4823,6 +4852,9 @@ def payment_print_receipt_page(
     for item in data[
         "items"
     ]:
+
+        if str(item.get("status") or "") in ("cancelled", "void"):  # THIP_MINI_BILL9_V1
+            continue
 
         unit_price=(
             item.get(
@@ -5071,6 +5103,7 @@ button {{
  <b>In lúc:</b>
  {_thip_rcpt_time(None)}
 </div>
+{_b9_head(b9)}
 
 <div class="sep"></div>
 
@@ -5116,6 +5149,7 @@ button {{
 <div class="sep"></div>
 
 {payment_html}
+{_b9_refunds(b9)}
 
 <div class="sep"></div>
 

@@ -108,6 +108,17 @@ body.kb .bar{visibility:hidden}
 .arow:last-child{border-bottom:0}
 .arow .pr{font-weight:600}
 .tag{font-size:11.5px;padding:2px 7px;border-radius:9px;background:#fff0f0;color:var(--bad);margin-left:6px}
+/* THIP_MINI_BILL9_V1 */
+.kvoid{border:3px solid #e03131;background:#fff5f5}.kvoid .kt{color:#e03131}
+.bst{font-size:12px;font-weight:700;padding:2px 8px;border-radius:9px;margin-left:6px;white-space:nowrap}
+.bst.paid{background:#d3f9d8;color:#2b8a3e}.bst.open{background:#fff3bf;color:#e67700}.bst.cancelled{background:#f1f3f5;color:#868e96}.bst.refunded{background:#ffe3e3;color:#c92a2a}
+.tag.i{background:#e7f5ff;color:#1971c2}
+.arow.late{background:#fff5f5;box-shadow:inset 4px 0 0 #e03131}
+.hsum{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.hsum div{flex:1 1 30%;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:12px;color:var(--mut)}
+.hsum b{display:block;font-size:15px;color:var(--tx)}
+.blog{font-size:13px;padding:6px 0;border-bottom:1px dashed var(--line)}.blog:last-child{border-bottom:0}
+.vbtn{border:1px solid var(--bad);color:var(--bad);background:transparent;border-radius:8px;padding:2px 8px;margin-left:4px}
+.rfq{display:flex;align-items:center;gap:6px}.rfq button{width:34px;height:34px;padding:0}
 .tag.k{background:#fff4e6;color:#d9480f}
 .tag.g{background:#ebfbee;color:var(--ok)}
 .off{opacity:.5}
@@ -447,7 +458,7 @@ function renderBar(){
  const total=S.det? S.det.bill_total : 0, dr=draftItems(), sent=S.items.filter(i=>i.order_status!=="draft");
  const line=i=>{ const d=i.order_status==="draft", w=modeOf(i.product_id)!=="unit", u=unitOf(i.product_id);
   return `<div class="ln"><div class="n">${esc(i.product_name_snapshot)}${i.variant_name_snapshot?` (${esc(i.variant_name_snapshot)})`:""}<small>${money(i.unit_price)}${u?"/"+esc(u):""}${w?` · ${money(i.line_total)}`:""}${i.note?` · <i>${esc(i.note)}</i>`:""}</small></div>
-   ${d?`<button class="nb" data-nt="${i.id}" title="Ghi chú">📝</button>${w?`<button class="qb" data-x="${i.id}">✕</button>`:`<button class="qb" data-m="${i.id}">−</button>`}`:`<span class="st ${i.status}">${ST[i.status]||esc(i.status)}</span>`}
+   ${d?`<button class="nb" data-nt="${i.id}" title="Ghi chú">📝</button>${w?`<button class="qb" data-x="${i.id}">✕</button>`:`<button class="qb" data-m="${i.id}">−</button>`}`:`<span class="st ${i.status}">${ST[i.status]||esc(i.status)}</span>${can("pos.cancel")?`<button class="vbtn" data-vd="${i.id}" title="Hủy món">✕</button>`:""}`}
    <span class="v${d?" ed":""}" ${d?`data-ed="${i.id}"`:""}>${fq(i.quantity)}${u&&w?" "+esc(u):""}</span>${d&&!w?`<button class="qb" data-a="${i.id}">+</button>`:""}</div>`; };
  bar.innerHTML=`<div class="lines">${sent.length&&dr.length?`<div class="sub">Đã gửi</div>`:""}${sent.map(line).join("")}${sent.length&&dr.length?`<div class="sub" style="margin-top:6px">Đang gọi thêm (chưa gửi)</div>`:""}${dr.map(line).join("")}</div>
   <div class="tot"><span>${S.items.length? "Tổng":"Bàn trống"}</span><span>${money(total)}</span></div>
@@ -455,6 +466,7 @@ function renderBar(){
  bar.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>changeQty(Number(b.dataset.m),-1));
  bar.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>changeQty(Number(b.dataset.a),+1));
  bar.querySelectorAll("[data-nt]").forEach(b=>b.onclick=()=>noteSheet(S.items.find(i=>i.id===Number(b.dataset.nt))));
+ bar.querySelectorAll("[data-vd]").forEach(b=>b.onclick=()=>voidSheet(S.items.find(i=>i.id===Number(b.dataset.vd))));
  bar.querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{ const it=S.items.find(i=>i.id===Number(b.dataset.x)); if(it) changeQty(it.id,-Number(it.quantity)); });
  bar.querySelectorAll("[data-ed]").forEach(b=>b.onclick=()=>{ const it=S.items.find(i=>i.id===Number(b.dataset.ed)); if(!it) return;
   if(modeOf(it.product_id)!=="unit") weightSheet(S.menu.find(p=>p.id===it.product_id)||{id:it.product_id,name:it.product_name_snapshot,base_price:it.unit_price}, it);
@@ -592,6 +604,24 @@ function noteSheet(it){
  $$("[data-q]").forEach(b=>b.onclick=()=>{ const v=$("#nt-v").value.trim(); $("#nt-v").value=v? v+", "+b.dataset.q.toLowerCase() : b.dataset.q; });
  $("#nt-go").onclick=()=>{ const note=$("#nt-v").value.trim(); closeSheet(); queue(async()=>{ await post(`/api/v1/webpos/mini/items/${it.id}/note`,{note}); await reloadTable(); }); };
 }
+/* THIP_MINI_BILL9_V1: hủy món đã gửi bếp (bắt nhập lý do, bếp thấy thẻ ĐÃ HỦY) */
+const VOID_WHY=["Khách đổi ý","Hết món","Bấm nhầm","Ra lâu, khách hủy","Món lỗi"];
+function voidSheet(it){
+ if(!it) return; const q=Number(it.quantity), whole=modeOf(it.product_id)!=="unit"||q<=1||q%1!==0;
+ sheet(`<div class="title">Hủy món đã gửi bếp</div><div class="sub">${esc(S.cur.name)} · ${fq(q)} × ${esc(it.product_name_snapshot)} · ${ST[it.status]||esc(it.status)}</div>
+  ${whole?"":`<label class="f">Số phần hủy</label><div class="rfq"><button class="ghost" id="vd-m">−</button><input id="vd-q" class="big2" inputmode="numeric" value="1" style="text-align:center"><button class="ghost" id="vd-p">+</button><span class="sub">/ ${fq(q)}</span></div>`}
+  <label class="f">Lý do (bắt buộc)</label><input id="vd-r" placeholder="VD: khách đổi ý">
+  <div class="quick">${VOID_WHY.map(w=>`<button data-w="${w}">${w}</button>`).join("")}</div>
+  <div style="height:12px"></div><button class="big" id="vd-go" style="background:var(--bad)">❌ Hủy món</button>`);
+ const vq=$("#vd-q"); if(vq){ $("#vd-m").onclick=()=>{ vq.value=Math.max(1,num(vq.value)-1); }; $("#vd-p").onclick=()=>{ vq.value=Math.min(q,num(vq.value)+1); }; }
+ $$("[data-w]").forEach(b=>b.onclick=()=>{ $("#vd-r").value=b.dataset.w; });
+ $("#vd-go").onclick=async()=>{
+  const why=$("#vd-r").value.trim(), n=vq? num(vq.value) : q; if(why.length<2) return toast("Nhập lý do hủy",1); if(!(n>0&&n<=q)) return toast("Số phần không hợp lệ",1);
+  if(!confirm(`Hủy ${fq(n)} × ${it.product_name_snapshot}?`)) return;
+  try{ const r=(await post(`/api/v1/webpos/mini/items/${it.id}/void`,{reason:why,quantity:n})).data; closeSheet(); haptic("ok");
+   toast(`Đã hủy ${fq(n)} × ${it.product_name_snapshot}`); if(r.session_closed){ toast("Bàn trống lại"); return showTables(); } await reloadTable(); }catch(e){ toast(e.message,1); }
+ };
+}
 function choiceSheet(pid, ch){
  const sel={variant:(ch.variants||[])[0]?.id||null, opts:{}, note:""};
  const draw=()=>{
@@ -670,6 +700,8 @@ function paySheet(){
     ${discTotal>0?`<div class="row sub"><span class="grow">Giảm giá</span><span>−${money(discTotal)}</span></div>`:""}
     ${Number(d.paid_total)>0?`<div class="row sub"><span class="grow">Đã thu trước</span><span>−${money(d.paid_total)}</span></div>`:""}
     <div class="tot" style="margin-top:6px"><span>Phải thu</span><span>${money(d.outstanding)}</span></div></div>
+   ${(()=>{ const ro=JSON.parse(localStorage.getItem("pm_reopen_"+d.session.id)||"null"); if(!ro) return ""; const df=Number(d.outstanding)-Number(ro.amount); /* THIP_MINI_BILL9_V1 */
+    return `<div class="card" style="border:2px solid var(--warn)">✏️ <b>Bill sửa</b>: khách đã trả trước ${money(ro.amount)} (${esc(ro.method)}).<br><b style="font-size:17px">${df>0?`Chỉ thu thêm ${money(df)}`:df<0?`Trả lại khách ${money(-df)}`:"Không thu thêm"}</b><div class="sub">Chọn đúng cách khách đã trả rồi bấm nút dưới để ghi sổ bill mới ${money(d.outstanding)}.</div></div>`; })()}
    ${can("pos.discount")&&disc?`<div class="row"><input id="dc" class="grow" inputmode="numeric" placeholder="Giảm giá (đ)"><button class="ghost" id="dc-go">Giảm</button></div>`:""}
    <div class="seg"><button data-m="CASH" class="${method==="CASH"?"on":""}">💵 Tiền mặt</button><button data-m="QR" class="${method==="QR"?"on":""}">🏦 Chuyển khoản</button></div>
    ${method==="QR"&&!bankReady()?`<div class="sub" style="color:var(--warn)">Chưa cài tài khoản ngân hàng nên không hiện mã QR. Quản lý vào Quản lý → Cài đặt để cài.</div>`:""}
@@ -717,7 +749,7 @@ function qrSheet(it, sid, name){
  $("#qr-cash").onclick=async()=>{ try{ const due=Number((await api(`/api/v1/webpos/sessions/${sid}`)).data.outstanding); if(due>0) await post(`/api/v1/webpos/sessions/${sid}/payments`,{method:"CASH",amount:due,request_id:rid()}); paidDone(sid, name, due); }catch(e){ toast(e.message,1); } };
 }
 function paidDone(sid, name, amt){
- haptic("ok");
+ haptic("ok"); localStorage.removeItem("pm_reopen_"+sid);
  sheet(`<div class="title" style="text-align:center">✅ Đã thu ${money(amt)}</div><div class="sub" style="text-align:center">${esc(name)}</div>
   <div style="height:12px"></div><button class="ghost" id="pd-print" style="width:100%">🧾 In hóa đơn</button>
   <div style="height:8px"></div><button class="big" id="pd-ok">Xong</button>`);
@@ -747,7 +779,12 @@ async function showKitchen(quiet){
   if(out) $("#logout").onclick=logout; return;
  }
  let rows=[]; try{ rows=(await api(`/api/v1/webpos/kitchen?branch_id=${B()}`)).data||[]; }catch(e){ if(!quiet) toast(e.message,1); return; }
+ /* THIP_MINI_BILL9_V1: món vừa bị hủy -> thẻ đỏ ĐÃ HỦY cho bếp (bấm Đã biết để ẩn) */
+ let voids=[]; try{ voids=(await api(`/api/v1/webpos/mini/kitchen-voids?branch_id=${B()}`)).data||[]; }catch(e){}
+ const kvSeen=new Set(JSON.parse(localStorage.getItem("pm_kvseen")||"[]")); voids=voids.filter(v=>!kvSeen.has(v.id));
  if(S.tab!=="kitchen") return;
+ const kvNew=KS.vseen? voids.filter(v=>!KS.vseen.has(v.id)).length : 0; KS.vseen=new Set(voids.map(v=>v.id));
+ if(kvNew){ kBeep(); toast(`❌ Có ${kvNew} món bị HỦY`,1); }
  const ids=new Set(rows.map(r=>r.order_item_id));
  const fresh=KS.seen? rows.filter(r=>!KS.seen.has(r.order_item_id) && r.status==="confirmed").length : 0;
  KS.seen=ids; if(fresh){ kBeep(); toast(`🔔 Có ${fresh} món mới`); }
@@ -789,9 +826,13 @@ async function showKitchen(quiet){
    ${list.map(r=>`<div class="kq"><div class="grow"><div class="kn"><span class="kdish">${fq(r.quantity)} × ${dname(r)}</span></div>
     ${r.note?`<div class="knote">⚠ ${esc(r.note)}</div>`:""}<div class="sub">${ageSt(r)}</div></div>${btn(r)}</div>`).join("")}</div>`).join("");
  }
- $("#main").innerHTML=bar+(rows.length? body
+ const vcards=voids.map(v=>`<div class="card kvoid"><div class="row"><div class="grow"><div class="kt">❌ ĐÃ HỦY · ${esc(v.table_name||v.detail.table||"")}</div>
+   <div class="kn"><span class="kdish">${fq(v.detail.quantity)} × ${esc(v.detail.name)}</span></div><div class="sub">${hm(v.created_at)} · ${esc(v.reason||"")} · ${esc(v.user_name||"")}</div></div>
+   <button class="kbtn" data-kv="${v.id}">Đã biết</button></div></div>`).join("");
+ $("#main").innerHTML=bar+vcards+(rows.length? body
   : `<div class="card muted" style="text-align:center;padding:28px 12px;font-size:16px">✅ Hết món chờ.<div class="sub" style="margin-top:6px">Món chỉ hiện ở đây khi được gán "làm ở bếp" (Quản lý → Món) và đã bấm Gửi bếp.</div></div>`)+out;
  $$("[data-km]").forEach(b=>b.onclick=()=>{ localStorage.setItem("pm_kmode",b.dataset.km); showKitchen(true); });
+ $$("[data-kv]").forEach(b=>b.onclick=()=>{ kvSeen.add(Number(b.dataset.kv)); localStorage.setItem("pm_kvseen",JSON.stringify([...kvSeen].slice(-200))); showKitchen(true); });
  $$("[data-kg]").forEach(b=>b.onclick=async()=>{ b.classList.add("loading");
   try{ for(const id of b.dataset.kg.split(",")) for(const to of b.dataset.to.split(",")) await post(`/api/v1/webpos/items/${id}/status`,{target_status:to}); haptic(); }catch(e){ toast(e.message,1); }
   showKitchen(true); });
@@ -819,29 +860,80 @@ async function showReport(){
    <div>Tiền mặt<b>${money(d.cash_sales)}</b></div><div>Chuyển khoản<b>${money(d.qr_sales)}</b></div>
    <div>Giảm giá<b>${money(d.discount_total)}</b></div><div>Bill TB<b>${money(d.average_ticket)}</b></div></div>
   <div class="card" style="margin-top:10px"><b>Bán chạy</b>${(d.top_items||[]).map(i=>`<div class="row" style="margin-top:6px"><span class="grow">${fq(i.quantity)} × ${esc(i.product_name)}</span><span>${money(i.revenue)}</span></div>`).join("")||'<div class="muted">Chưa có</div>'}</div>
+  <div id="rp-log"></div>
   ${S.shift?`<div class="card"><b>Ca đang mở</b><div class="row sub" style="margin-top:6px"><span class="grow">Tiền mặt dự kiến trong két</span><span>${money(S.shift.expected_cash)}</span></div>
    ${can("pos.shift.manage")?`<div style="height:8px"></div><button class="ghost" id="close-shift" style="width:100%">Đóng ca</button>`:""}</div>`:""}
   <button class="ghost" id="logout" style="width:100%;margin-top:6px">Đăng xuất</button>`;
  const cs=$("#close-shift"); if(cs) cs.onclick=closeShiftSheet;
  $("#logout").onclick=logout;
  bindSeg();
+ /* THIP_MINI_BILL9_V1: bill bị sửa / hủy món / hoàn / đổi cách thu / in lại hôm nay - để chủ quán soát cuối ngày */
+ if(can("pos.history")) try{
+  const L=(await api(`/api/v1/webpos/mini/bill-log?branch_id=${B()}`)).data||[], E=L.filter(l=>l.action!=="REPRINT"), np=L.length-E.length;
+  const el=$("#rp-log"); if(!el || (!L.length)) return;
+  const c=a=>E.filter(l=>l.action===a).length;
+  el.innerHTML=`<div class="card" style="${E.length?"border:2px solid var(--warn)":""}"><b>Sửa / hủy / hoàn hôm nay</b>
+   <div class="sub" style="margin:4px 0">✏️ sửa ${c("REOPEN")} · ❌ hủy món ${c("ITEM_VOID")} · ↩ hoàn ${c("ITEM_REFUND")} · 💱 đổi cách thu ${c("METHOD")} · 🖨 in lại ${np}</div>
+   ${E.slice(0,8).map(logLine).join("")}${E.length>8?`<button class="ghost" id="rp-more" style="width:100%;margin-top:6px">Xem tất cả (${E.length})</button>`:""}</div>`;
+  const m=$("#rp-more"); if(m) m.onclick=()=>{ RP.sub="history"; RP.date=today(); RP.f="edited"; showReport(); };
+ }catch(e){}
 }
 function bindSeg(){ $$("#rp-seg button").forEach(b=>b.onclick=()=>{ RP.sub=b.dataset.s; showReport(); }); }
+/* THIP_MINI_BILL9_V1: lịch sử bill tiếng Việt, tổng tách đã thu / chưa thu / hủy, lọc nhanh, bill chưa thu lâu tô đỏ,
+   sửa bill đã thu, trả món / hoàn một phần, đổi cách thu, nhật ký, in lại có đánh dấu */
+const BST={paid:"Đã thu", open:"Chưa thu", cancelled:"Đã hủy", refunded:"Đã hoàn"};
+const BLA={REOPEN:"✏️ Sửa bill", ITEM_REFUND:"↩ Trả món / hoàn", METHOD:"💱 Đổi cách thu", ITEM_VOID:"❌ Hủy món", REPRINT:"🖨 In lại"};
+const MVN=m=>String(m||"").replace(/CASH/g,"Tiền mặt").replace(/QR/g,"Chuyển khoản");
+const minsAgo=t=>Math.round((Date.now()-new Date(t).getTime())/60000);
+function logLine(l){
+ const d=l.detail||{}; let what="";
+ if(l.action==="REOPEN") what=`Mở lại bill đã thu ${money(l.amount)}${Number(l.paid_now)>0?` → thu lại ${money(l.paid_now)}`:" · đang sửa, chưa thu lại"}`;
+ else if(l.action==="ITEM_REFUND") what=`${(d.items||[]).map(i=>`${fq(i.quantity)} × ${esc(i.name)}`).join(", ")||"Hoàn tiền"} · −${money(l.amount)}`;
+ else if(l.action==="METHOD") what=`${MVN(d.from)} → ${MVN(d.to)} · ${money(l.amount)}`;
+ else if(l.action==="ITEM_VOID") what=`${fq(d.quantity)} × ${esc(d.name)} · −${money(l.amount)}`;
+ else what="In lại hóa đơn";
+ return `<div class="blog"><b>${BLA[l.action]||esc(l.action)}</b> · ${esc(l.table_name||d.table||"")} · ${hm(l.created_at)} · ${esc(l.user_name||"")}<br>${what}${l.reason&&l.action!=="REPRINT"?`<br><span class="sub">Lý do: ${esc(l.reason)}</span>`:""}</div>`;
+}
+function printBill(sid){ window.open(`/pos/payment-print/session/${sid}/receipt?reprint=1`,"_blank"); }
 async function showHistory(seg){
- RP.date=RP.date||today();
+ RP.date=RP.date||today(); RP.f=RP.f||"all";
  $("#main").innerHTML=seg+`<div class="row"><input type="date" id="hs-d" value="${RP.date}" class="grow"><input id="hs-q" placeholder="Tìm bàn / số bill" value="${esc(RP.q)}" class="grow"></div><div id="hs-l" style="margin-top:10px" class="muted">Đang tải…</div>`;
  bindSeg();
  const load=async()=>{
   try{
-   const raw=(await api(`/api/v1/webpos/history?branch_id=${B()}&business_date=${RP.date}&search=${encodeURIComponent(RP.q)}`)).data||[];
+   const [raw, logs]=await Promise.all([
+    api(`/api/v1/webpos/history?branch_id=${B()}&business_date=${RP.date}&search=${encodeURIComponent(RP.q)}`).then(r=>r.data||[]),
+    api(`/api/v1/webpos/mini/bill-log?branch_id=${B()}&business_date=${RP.date}`).then(r=>r.data||[]).catch(()=>[])]);
    /* 1 bàn có thể nhiều lượt gọi/gộp bàn = nhiều order; tiền thu/hoàn tính theo cả bàn (session) -> gộp lại 1 bill */
-   const g={}; raw.forEach(x=>{ const k=x.session_id? "s"+x.session_id : "o"+x.id;
-    if(!g[k]) g[k]={...x, ids:[x.id], grand_total:Number(x.grand_total), discount_total:Number(x.discount_total||0), statuses:[x.status]};
-    else{ g[k].ids.push(x.id); g[k].grand_total+=Number(x.grand_total); g[k].discount_total+=Number(x.discount_total||0); g[k].statuses.push(x.status);
+   const g={}; raw.forEach(x=>{ const k=x.session_id? "s"+x.session_id : "o"+x.id, live=!["cancelled","void"].includes(x.status);
+    if(!g[k]) g[k]={...x, ids:[x.id], grand_total:live?Number(x.grand_total):0, discount_total:live?Number(x.discount_total||0):0, statuses:[x.status]};
+    else{ g[k].ids.push(x.id); if(live){ g[k].grand_total+=Number(x.grand_total); g[k].discount_total+=Number(x.discount_total||0); } g[k].statuses.push(x.status);
      if(x.opened_at<g[k].opened_at) g[k].opened_at=x.opened_at; } });
-   const r=Object.values(g).map(x=>({...x, status:x.statuses.includes("paid")?"paid":x.statuses[0], id:x.ids[0]}))
-    .sort((a,b)=>String(b.closed_at||b.created_at).localeCompare(String(a.closed_at||a.created_at)));
-   $("#hs-l").innerHTML=r.length? `<div class="sub" style="margin-bottom:6px">${r.length} bill · ${money(r.filter(x=>x.status==="paid").reduce((a,x)=>a+Number(x.paid_total||0)-Number(x.refund_total||0),0))}</div><div class="card">`+r.map(x=>`<button class="arow" data-h="${x.id}"><span class="grow"><b>${esc(x.table_name||"Mang về")}</b> · ${hm(x.closed_at||x.created_at)}<br><span class="sub">${esc(x.order_no)} · ${esc(x.payment_methods||x.status)}${Number(x.refund_total)>0?` <span class="tag">hoàn ${money(x.refund_total)}</span>`:""}${x.status!=="paid"?` <span class="tag">${esc(x.status)}</span>`:""}</span></span><span class="pr">${money(x.grand_total)}</span></button>`).join("")+`</div>` : `<div class="card muted">Không có bill.</div>`;
+   const lg={}; logs.forEach(l=>{ const m=lg[l.session_id]=lg[l.session_id]||{}; m[l.action]=(m[l.action]||0)+1; });
+   const r=Object.values(g).map(x=>{
+    const st=x.statuses.includes("paid")?"paid":x.statuses.some(s=>s==="confirmed"||s==="draft")?"open":"cancelled";
+    const paid=Number(x.paid_total||0), ref=Number(x.refund_total||0);
+    return {...x, status:st, bs:(st==="paid"&&paid>0&&ref>=paid)?"refunded":st, id:x.ids[0], net:paid-ref, due:Math.max(0,x.grand_total-paid),
+     lg:lg[x.session_id]||{}, late:st==="open"&&minsAgo(x.opened_at)>=60};
+   }).sort((a,b)=>(b.late-a.late)||String(b.closed_at||b.opened_at||b.created_at).localeCompare(String(a.closed_at||a.opened_at||a.created_at)));
+   const F={all:r.filter(x=>x.status!=="cancelled"), paid:r.filter(x=>x.status==="paid"), open:r.filter(x=>x.status==="open"), cancelled:r.filter(x=>x.status==="cancelled"),
+    edited:r.filter(x=>Object.keys(x.lg).some(a=>a!=="REPRINT")||Number(x.refund_total)>0)};
+   const list=F[RP.f]||r, sumN=a=>a.reduce((s,x)=>s+x,0);
+   const tag=x=>{ const L=x.lg, t=[];
+    if(L.REOPEN) t.push(`<span class="tag">✏️ ${x.status==="open"?"đang sửa":"đã sửa"}</span>`);
+    if(Number(x.refund_total)>0) t.push(`<span class="tag">↩ hoàn ${money(x.refund_total)}</span>`);
+    if(L.ITEM_VOID) t.push(`<span class="tag">❌ hủy ${L.ITEM_VOID} món</span>`);
+    if(L.METHOD) t.push(`<span class="tag">💱 đổi cách thu</span>`);
+    if(L.REPRINT) t.push(`<span class="tag i">🖨 in lại ${L.REPRINT}</span>`);
+    return t.length? "<br>"+t.join("") : ""; };
+   $("#hs-l").innerHTML=`<div class="hsum"><div>Đã thu (${F.paid.length} bill)<b>${money(sumN(F.paid.map(x=>x.net)))}</b></div>
+     <div>Chưa thu (${F.open.length} bàn)<b style="color:${F.open.length?"var(--warn)":"inherit"}">${money(sumN(F.open.map(x=>x.due)))}</b></div>
+     <div>Đã hủy<b>${F.cancelled.length} bill</b></div></div>
+    <div class="chips" id="hs-f">${[["all","Tất cả (trừ hủy)"],["paid","Đã thu"],["open","Chưa thu"],["cancelled","Đã hủy"],["edited","Có sửa / hoàn"]].map(([k,n])=>`<button data-f="${k}" class="${RP.f===k?"on":""}">${n} (${F[k].length})</button>`).join("")}</div>`
+    +(list.length? `<div class="card">`+list.map(x=>`<button class="arow${x.late?" late":""}" data-h="${x.id}"><span class="grow"><b>${esc(x.table_name||"Mang về")}</b> · ${hm(x.status==="paid"?(x.closed_at||x.created_at):(x.opened_at||x.created_at))}<span class="bst ${x.bs}">${BST[x.bs]}</span>
+      <br><span class="sub">${esc(x.order_no)}${x.status==="paid"?" · "+esc(MVN(x.payment_methods)):""}${x.late?` · <b style="color:var(--bad)">⏰ ${minsAgo(x.opened_at)} phút chưa thu</b>`:""}</span>${tag(x)}</span>
+      <span class="pr">${money(x.status==="open"?x.due:x.grand_total)}</span></button>`).join("")+`</div>` : `<div class="card muted">Không có bill.</div>`);
+   $$("#hs-f button").forEach(b=>b.onclick=()=>{ RP.f=b.dataset.f; load(); });
    $$("[data-h]").forEach(b=>b.onclick=()=>billSheet(r.find(x=>x.id===Number(b.dataset.h))));
   }catch(e){ $("#hs-l").textContent=e.message; }
  };
@@ -850,28 +942,101 @@ async function showHistory(seg){
  load();
 }
 async function billSheet(x){
- let items=[]; try{ for(const id of (x.ids||[x.id])) items=items.concat((await api(`/api/v1/webpos/orders/${id}`)).data.items||[]); }catch(e){}
- const left=Number(x.paid_total||0)-Number(x.refund_total||0);
- sheet(`<div class="title">${esc(x.table_name||"Mang về")} · ${money(x.grand_total)}</div>
-  <div class="sub">${esc(x.order_no)} · ${hm(x.opened_at)}–${x.closed_at?hm(x.closed_at):"…"} · ${esc(x.created_by_name||"")}</div>
-  <div class="card" style="margin-top:10px">${items.filter(i=>!["cancelled","void"].includes(i.status)).map(i=>`<div class="row"><span class="grow">${fq(i.quantity)} × ${esc(i.product_name_snapshot)}${i.note?` <i class="muted">· ${esc(i.note)}</i>`:""}</span><span>${money(i.line_total)}</span></div>`).join("")||'<span class="muted">—</span>'}
+ let info=null; try{ info=(await api(`/api/v1/webpos/mini/sessions/${x.session_id}/bill`)).data; }catch(e){ toast(e.message,1); }
+ const items=info? info.items : [], pays=info? info.payments : [], log=info? info.log : [];
+ const left=pays.reduce((a,p)=>a+Number(p.amount)-Number(p.refunded),0);
+ const isPaid=x.status==="paid", mgr=can("pos.refund"), shiftOpen=info&&info.shift_open;
+ const canEdit=mgr&&isPaid&&info&&info.session.status==="closed"&&pays.length&&pays.every(p=>p.in_shift&&Number(p.refunded)===0);
+ const mPay=mgr&&isPaid&&pays.length===1&&pays[0].in_shift&&Number(pays[0].refunded)===0? pays[0] : null;
+ const oldShift=pays.some(p=>!p.in_shift);
+ sheet(`<div class="title">${esc(x.table_name||"Mang về")} · ${money(x.grand_total)} <span class="bst ${x.bs}">${BST[x.bs]}</span></div>
+  <div class="sub">${esc(x.order_no)} · ${hm(x.opened_at)}–${x.status==="paid"&&x.closed_at?hm(x.closed_at):"…"} · ${esc(x.created_by_name||"")}</div>
+  <div class="card" style="margin-top:10px">${items.map(i=>`<div class="row"><span class="grow">${fq(i.quantity)} × ${esc(i.name)}${i.variant?` (${esc(i.variant)})`:""}${Number(i.returned)>0?` <span class="tag">đã trả ${fq(i.returned)}</span>`:""}</span><span>${money(i.line_total)}</span></div>`).join("")||'<span class="muted">—</span>'}
    ${Number(x.discount_total)>0?`<div class="row sub" style="margin-top:6px"><span class="grow">Giảm giá</span><span>−${money(x.discount_total)}</span></div>`:""}
-   <div class="row sub" style="margin-top:6px"><span class="grow">Đã thu (${esc(x.payment_methods||"")})</span><span>${money(x.paid_total)}</span></div>
-   ${Number(x.refund_total)>0?`<div class="row sub"><span class="grow">Đã hoàn</span><span>−${money(x.refund_total)}</span></div>`:""}</div>
-  <button class="ghost" id="bs-print" style="width:100%">🧾 In lại hóa đơn</button>
-  ${can("pos.refund")&&x.primary_payment_id&&left>0?`<div style="height:8px"></div><button class="ghost" id="bs-ref" style="width:100%;color:var(--bad);border-color:var(--bad)">↩ Hoàn tiền</button>`:""}`);
- $("#bs-print").onclick=()=>window.open(`/pos/payment-print/session/${x.session_id}/receipt`,"_blank");
- const rf=$("#bs-ref"); if(rf) rf.onclick=()=>{
-  sheet(`<div class="title">Hoàn tiền · ${esc(x.table_name||"")}</div><div class="sub">Còn hoàn được tối đa ${money(left)}. Cần đang mở ca thu ngân.</div>
-   <label class="f">Số tiền hoàn</label><input id="rf-a" inputmode="numeric" value="${Math.round(left).toLocaleString("vi-VN")}">
-   <label class="f">Lý do</label><input id="rf-r" placeholder="VD: món hỏng, tính nhầm">
-   <div style="height:12px"></div><button class="big" id="rf-go" style="background:var(--bad)">Hoàn tiền</button>`);
-  $("#rf-a").oninput=e=>{ const v=num(e.target.value); e.target.value=v? v.toLocaleString("vi-VN"):""; };
-  $("#rf-go").onclick=async()=>{ const a=num($("#rf-a").value), why=$("#rf-r").value.trim();
-   if(!a||a>left) return toast("Số tiền không hợp lệ",1); if(!why) return toast("Nhập lý do",1);
-   if(!confirm(`Hoàn ${money(a)} cho ${x.table_name||"bill"}?`)) return;
-   try{ await post(`/api/v1/webpos/payments/${x.primary_payment_id}/refund`,{refund_type:"REFUND",amount:a,reason:why,request_id:rid()}); closeSheet(); toast(`Đã hoàn ${money(a)}`); showReport(); }catch(e){ toast(e.message,1); } };
+   ${pays.map(p=>`<div class="row sub" style="margin-top:6px"><span class="grow">Đã thu (${MVN(p.method)}) ${hm(p.paid_at)}</span><span>${money(p.amount)}</span></div>`).join("")}
+   ${Number(x.refund_total)>0?`<div class="row sub"><span class="grow">Đã hoàn</span><span>−${money(x.refund_total)}</span></div>`:""}
+   ${x.status==="open"?`<div class="tot" style="margin-top:6px"><span>Chưa thu</span><span>${money(x.due)}</span></div>`:""}</div>
+  ${x.status==="open"&&S.tables.some(t=>t.id===info?.session.table_id)?`<button class="big" id="bs-open">Mở ${esc(x.table_name||"bàn")} để tính tiền</button><div style="height:8px"></div>`:""}
+  ${isPaid?`<button class="ghost" id="bs-print" style="width:100%">🧾 In lại hóa đơn</button>`:""}
+  ${canEdit?`<div style="height:8px"></div><button class="ghost" id="bs-edit" style="width:100%">✏️ Sửa bill (mở lại để thêm / bớt món)</button>`:""}
+  ${mgr&&isPaid&&left>0?`<div style="height:8px"></div><button class="ghost" id="bs-ref" style="width:100%;color:var(--bad);border-color:var(--bad)">↩ Trả món / hoàn tiền</button>`:""}
+  ${mPay?`<div style="height:8px"></div><button class="ghost" id="bs-meth" style="width:100%">💱 Đổi sang ${mPay.method==="CASH"?"Chuyển khoản":"Tiền mặt"}</button>`:""}
+  ${mgr&&isPaid&&!shiftOpen?`<div class="sub" style="margin-top:8px;color:var(--warn)">Chưa mở ca thu ngân: mở ca rồi mới sửa / hoàn được.</div>`:""}
+  ${mgr&&isPaid&&shiftOpen&&oldShift?`<div class="sub" style="margin-top:8px">Bill thuộc ca đã đóng sổ: chỉ Trả món / Hoàn tiền, không mở lại được.</div>`:""}
+  ${log.length?`<div class="card" style="margin-top:10px"><b>Nhật ký bill</b>${log.map(logLine).join("")}</div>`:""}`);
+ const bp=$("#bs-print"); if(bp) bp.onclick=()=>{ printBill(x.session_id); setTimeout(()=>billSheet(x),1500); };
+ const bo=$("#bs-open"); if(bo) bo.onclick=async()=>{ closeSheet(); await reloadSales(); S.tab="tables"; openTable(info.session.table_id); };
+ const be=$("#bs-edit"); if(be) be.onclick=()=>reopenSheet(x, pays);
+ const br=$("#bs-ref"); if(br) br.onclick=()=>refundSheet(x, info, left);
+ const bm=$("#bs-meth"); if(bm) bm.onclick=()=>methodSheet(x, mPay);
+}
+function whySheet(title, sub, quick, btn, color, go){
+ sheet(`<div class="title">${title}</div><div class="sub">${sub}</div>
+  <label class="f">Lý do (bắt buộc)</label><input id="wy-r" placeholder="Nhập lý do">
+  <div class="quick">${quick.map(w=>`<button data-wy="${w}">${w}</button>`).join("")}</div>
+  <div style="height:12px"></div><button class="big" id="wy-go" ${color?`style="background:${color}"`:""}>${btn}</button>`);
+ $$("[data-wy]").forEach(b=>b.onclick=()=>{ $("#wy-r").value=b.dataset.wy; });
+ $("#wy-go").onclick=async()=>{ const why=$("#wy-r").value.trim(); if(why.length<2) return toast("Nhập lý do",1);
+  const b=$("#wy-go"); b.classList.add("loading"); try{ await go(why); }catch(e){ b.classList.remove("loading"); toast(e.message,1); } };
+}
+function reopenSheet(x, pays){
+ const paid=pays.reduce((a,p)=>a+Number(p.amount),0), meth=MVN([...new Set(pays.map(p=>p.method))].join(", "));
+ whySheet(`✏️ Sửa bill · ${esc(x.table_name||"")}`,
+  `Bill mở lại ở ${esc(x.table_name||"bàn")}: thêm / bớt món như bình thường rồi bấm Tính tiền để thu lại. Tiền đã thu ${money(paid)} (${meth}) bị hủy trong sổ, lúc thu lại app sẽ nhắc số tiền chênh lệch.`,
+  ["Khách gọi thêm","Khách trả bớt món","Tính nhầm món","Nhầm số lượng"], "Mở lại bill", "", async why=>{
+   if(!confirm(`Mở lại bill ${x.table_name||""} (đã thu ${money(paid)})?`)) return;
+   const r=(await post(`/api/v1/webpos/mini/sessions/${x.session_id}/reopen`,{reason:why})).data;
+   localStorage.setItem("pm_reopen_"+x.session_id, JSON.stringify({amount:paid, method:meth}));
+   closeSheet(); haptic("ok"); toast("Đã mở lại bill. Sửa món rồi Tính tiền.");
+   await reloadSales(); S.tab="tables"; if(r.table_id && S.tables.some(t=>t.id===r.table_id)) openTable(r.table_id); else go("tables");
+  });
+}
+function methodSheet(x, p){
+ const to=p.method==="CASH"?"QR":"CASH";
+ whySheet(`💱 Đổi cách thu · ${esc(x.table_name||"")}`, `${money(p.amount)}: ${MVN(p.method)} → <b>${MVN(to)}</b>. Tiền két và chuyển khoản cuối ca sẽ tính lại theo cách mới.`,
+  to==="QR"?["Khách chuyển khoản","Bấm nhầm"]:["Khách trả tiền mặt","Bấm nhầm"], `Đổi sang ${MVN(to)}`, "", async why=>{
+   await post(`/api/v1/webpos/mini/payments/${p.id}/method`,{method:to, reason:why});
+   closeSheet(); haptic("ok"); toast(`Đã đổi sang ${MVN(to)}`); showReport();
+  });
+}
+function refundSheet(x, info, left){
+ const its=info.items.filter(i=>Number(i.quantity)-Number(i.returned)>0), sel={};
+ const sub=info.items.reduce((a,i)=>a+Number(i.line_total),0), fac=sub>0? Math.min(1, Number(x.grand_total)/sub) : 1;
+ const avail=i=>Number(i.quantity)-Number(i.returned), whole=i=>avail(i)%1!==0||Number(i.quantity)%1!==0;
+ const amt=()=>its.reduce((a,i)=>a+(sel[i.id]? Math.round(Number(i.line_total)*sel[i.id]/Number(i.quantity)*fac) : 0),0);
+ const meth=MVN([...new Set(info.payments.map(p=>p.method))].join(", "));
+ let mode="items";
+ const draw=()=>{
+  const why=$("#rf-r")? $("#rf-r").value : "";
+  sheet(`<div class="title">↩ Trả món / hoàn tiền · ${esc(x.table_name||"")}</div><div class="sub">Còn hoàn được tối đa ${money(left)} · hoàn theo cách đã thu (${meth}). Cần đang mở ca.</div>
+   <div class="seg" style="margin-top:8px"><button data-rm="items" class="${mode==="items"?"on":""}">Chọn món trả</button><button data-rm="amount" class="${mode==="amount"?"on":""}">Nhập số tiền</button></div>
+   ${mode==="items"? `<div class="card">${its.map(i=>`<div class="row" style="margin:6px 0"><span class="grow">${esc(i.name)}<br><span class="sub">${money(i.line_total)} · còn ${fq(avail(i))}</span></span>
+     ${whole(i)? `<button class="ghost" data-rt="${i.id}" style="padding:6px 10px">${sel[i.id]?"✓ Trả cả":"Trả cả"}</button>`
+      : `<span class="rfq"><button class="ghost" data-rd="${i.id}">−</button><b style="min-width:22px;text-align:center">${fq(sel[i.id]||0)}</b><button class="ghost" data-ru="${i.id}">+</button></span>`}</div>`).join("")||'<span class="muted">Đã trả hết món.</span>'}</div>
+     <div class="tot"><span>Hoàn</span><span>${money(Math.min(amt(),left))}</span></div>`
+    : `<label class="f">Số tiền hoàn</label><input id="rf-a" inputmode="numeric" placeholder="VD 20.000">`}
+   <label class="f">Lý do (bắt buộc)</label><input id="rf-r" value="${esc(why)}" placeholder="VD: món hỏng">
+   <div class="quick">${["Món hỏng","Khách trả món","Ra thiếu món","Tính nhầm"].map(w=>`<button data-wr="${w}">${w}</button>`).join("")}</div>
+   <div style="height:12px"></div><button class="big" id="rf-go" style="background:var(--bad)">↩ Hoàn tiền</button>`);
+  $$("[data-rm]").forEach(b=>b.onclick=()=>{ mode=b.dataset.rm; draw(); });
+  $$("[data-wr]").forEach(b=>b.onclick=()=>{ $("#rf-r").value=b.dataset.wr; });
+  $$("[data-rt]").forEach(b=>b.onclick=()=>{ const i=its.find(t=>t.id===Number(b.dataset.rt)); sel[i.id]=sel[i.id]?0:avail(i); draw(); });
+  $$("[data-ru]").forEach(b=>b.onclick=()=>{ const i=its.find(t=>t.id===Number(b.dataset.ru)); sel[i.id]=Math.min(avail(i),(sel[i.id]||0)+1); draw(); });
+  $$("[data-rd]").forEach(b=>b.onclick=()=>{ const id=Number(b.dataset.rd); sel[id]=Math.max(0,(sel[id]||0)-1); draw(); });
+  const ra=$("#rf-a"); if(ra) ra.oninput=e=>{ const v=num(e.target.value); e.target.value=v? v.toLocaleString("vi-VN"):""; };
+  $("#rf-go").onclick=async()=>{
+   const why=$("#rf-r").value.trim(); if(why.length<2) return toast("Nhập lý do",1);
+   const body={reason:why, request_id:rid()};
+   if(mode==="items"){ body.items=its.filter(i=>sel[i.id]>0).map(i=>({item_id:i.id, quantity:sel[i.id]})); if(!body.items.length) return toast("Chọn món cần trả",1); }
+   else{ body.amount=num($("#rf-a").value); if(!body.amount||body.amount>left) return toast("Số tiền không hợp lệ",1); }
+   const a=mode==="items"? Math.min(amt(),left) : body.amount;
+   if(!confirm(`Hoàn ${money(a)} cho ${x.table_name||"bill"} (${meth})?`)) return;
+   const b=$("#rf-go"); b.classList.add("loading");
+   try{ const r=(await post(`/api/v1/webpos/mini/sessions/${x.session_id}/refund-items`, body)).data; closeSheet(); haptic("ok"); toast(`Đã hoàn ${money(r.amount)}`); showReport(); }
+   catch(e){ b.classList.remove("loading"); toast(e.message,1); }
+  };
  };
+ draw();
 }
 async function showRange(seg){
  const t=today(); RP.to=RP.to||t; RP.from=RP.from||t.slice(0,8)+"01";

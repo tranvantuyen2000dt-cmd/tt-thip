@@ -1110,3 +1110,429 @@ def mini_report_test(payload: BranchOnly, request: Request):
         send_telegram(chat, msg)
         return {"sent": True, "text": msg}
     return _run(work)
+
+
+# ================================================================ THIP_MINI_BILL9_V1
+# Sửa bill đã thu (mở lại), trả món / hoàn một phần, đổi cách thanh toán, hủy món đã gửi bếp,
+# nhật ký sửa-hủy-hoàn-in lại (bảng pos_mini_bill_log). Không sửa lõi POS: dùng lại refund_payment.
+from typing import List
+
+import app.pos_ops_v3 as _ops
+import app.crm_v1 as _crm
+from app.pos_service import _recalculate_order
+
+BILL_ACTIONS = {"REOPEN", "ITEM_REFUND", "METHOD", "ITEM_VOID", "REPRINT"}
+
+
+def _blog(conn, *, branch_id, session_id, action, user_id, amount=None, reason=None, detail=None):
+    conn.execute(
+        text("""
+            INSERT INTO pos_mini_bill_log(branch_id,session_id,action,amount,reason,detail,user_id)
+            VALUES(:b,:s,:a,:m,:r,CAST(:d AS jsonb),:u)
+        """),
+        {"b": branch_id, "s": session_id, "a": action, "m": amount, "r": reason,
+         "d": json.dumps(detail or {}, default=str), "u": user_id},
+    )
+    if action != "REPRINT":
+        _audit(conn, user_id=user_id, branch_id=branch_id, action="POS_MINI_BILL_" + action,
+               entity_type="dining_session", entity_id=session_id, after={"amount": amount, "reason": reason, **(detail or {})})
+
+
+def _reason(v, what="lý do"):
+    r = re.sub(r"\s+", " ", v or "").strip()[:200]
+    if len(r) < 2:
+        raise ValueError(f"Phải nhập {what}.")
+    return r
+
+
+def _need_manager(conn, user_id, branch_id, perm="pos.refund"):
+    require_permission(conn, user_id=user_id, permission_code=perm, branch_id=branch_id)
+    if not _is_branch_manager(conn, user_id, branch_id):
+        raise PermissionError("Chỉ chủ quán / quản lý được làm việc này.")
+
+
+def _completed_payments(conn, session_id, lock=False):
+    return [dict(x) for x in conn.execute(
+        text("""
+            SELECT p.id, p.method, p.amount, p.paid_at, p.branch_id,
+                   COALESCE((SELECT SUM(r.amount) FROM pos_refunds r WHERE r.payment_id=p.id),0) AS refunded
+            FROM payments p WHERE p.dining_session_id=:s AND p.status='completed' AND p.source=:src ORDER BY p.id
+        """ + (" FOR UPDATE OF p" if lock else "")),
+        {"s": session_id, "src": POS_SOURCE},
+    ).mappings().all()]
+
+
+def _same_shift(conn, branch_id, payments):
+    sh = _ops._open_cashier_shift(conn, branch_id=branch_id)
+    if not sh:
+        raise ValueError("Chưa mở ca thu ngân. Mở ca rồi làm lại.")
+    if any(p["paid_at"] < sh["opened_at"] for p in payments):
+        raise ValueError("Bill thuộc ca đã đóng sổ nên không sửa được. Dùng Trả món / Hoàn tiền.")
+    return sh
+
+
+def _session_items(conn, session_id):
+    return [dict(x) for x in conn.execute(
+        text("""
+            SELECT oi.id, oi.order_id, oi.product_name_snapshot AS name, oi.variant_name_snapshot AS variant,
+                   oi.unit_price, oi.quantity, oi.line_total, oi.status, o.status AS order_status
+            FROM order_items oi JOIN orders o ON o.id=oi.order_id
+            WHERE o.dining_session_id=:s AND o.source=:src AND o.status NOT IN ('cancelled','void')
+              AND oi.status NOT IN ('cancelled','void') ORDER BY oi.id
+        """),
+        {"s": session_id, "src": POS_SOURCE},
+    ).mappings().all()]
+
+
+def _returned_qty(conn, session_id):
+    """Số lượng đã trả theo từng món (từ các lần Trả món trước)."""
+    out = {}
+    for d in conn.execute(
+        text("SELECT detail FROM pos_mini_bill_log WHERE session_id=:s AND action='ITEM_REFUND'"), {"s": session_id}
+    ).scalars().all():
+        for it in (d or {}).get("items", []):
+            out[int(it["item_id"])] = out.get(int(it["item_id"]), 0) + float(it["quantity"])
+    return out
+
+
+class ReasonReq(BaseModel):
+    reason: str
+
+
+@router.post(P + "/sessions/{session_id}/reopen")
+def mini_bill_reopen(session_id: int, payload: ReasonReq, request: Request):
+    """Mở lại bill đã thu để thêm/bớt món rồi thu lại. Tiền đã thu bị hủy (payment -> void)."""
+    _client_guard(request)
+
+    def work(conn):
+        user = _auth(conn, request)
+        s = _session(conn, session_id, lock=True)
+        _need_manager(conn, user["user_id"], s["branch_id"])
+        why = _reason(payload.reason)
+        if s["status"] == "open":
+            raise ValueError("Bill này đang mở, sửa trực tiếp ở bàn.")
+        pays = _completed_payments(conn, session_id, lock=True)
+        if not pays:
+            raise ValueError("Bill chưa thu tiền (hoặc đã hủy), không có gì để sửa.")
+        if any(float(p["refunded"]) > 0 for p in pays):
+            raise ValueError("Bill đã hoàn tiền rồi nên không mở lại được. Dùng Trả món / Hoàn tiền.")
+        cust = conn.execute(text("SELECT customer_id FROM dining_sessions WHERE id=:s"), {"s": session_id}).scalar()
+        if cust:
+            raise ValueError("Bill có gắn khách thành viên (tích điểm) – dùng Trả món / Hoàn tiền.")
+        _same_shift(conn, s["branch_id"], pays)
+        if s["table_id"]:
+            busy = conn.execute(
+                text("SELECT id FROM dining_sessions WHERE table_id=:t AND status='open' AND id<>:s LIMIT 1"),
+                {"t": s["table_id"], "s": session_id},
+            ).scalar()
+            if busy:
+                raise ValueError(f"{s['table_name'] or 'Bàn'} đang có khách mới. Chuyển khách đó sang bàn khác rồi sửa bill.")
+        items = _session_items(conn, session_id)
+        total = conn.execute(
+            text("SELECT COALESCE(SUM(grand_total),0) FROM orders WHERE dining_session_id=:s AND status NOT IN ('cancelled','void')"),
+            {"s": session_id},
+        ).scalar()
+        ids = [p["id"] for p in pays]
+        conn.execute(text("UPDATE payments SET status='void' WHERE id = ANY(:ids)"), {"ids": ids})
+        conn.execute(text("UPDATE orders SET status='confirmed' WHERE dining_session_id=:s AND source=:src AND status='paid'"),
+                     {"s": session_id, "src": POS_SOURCE})
+        conn.execute(text("UPDATE dining_sessions SET status='open', closed_at=NULL, closed_by=NULL WHERE id=:s"), {"s": session_id})
+        if s["table_id"]:
+            conn.execute(text("UPDATE restaurant_tables SET status='occupied' WHERE id=:t AND code<>'TAKEAWAY'"), {"t": s["table_id"]})
+        paid = sum(float(p["amount"]) for p in pays)
+        _blog(conn, branch_id=s["branch_id"], session_id=session_id, action="REOPEN", user_id=user["user_id"],
+              amount=paid, reason=why,
+              detail={"table": s["table_name"], "bill_total": float(total),
+                      "payments": [{"id": p["id"], "method": p["method"], "amount": float(p["amount"])} for p in pays],
+                      "items": [{"name": i["name"], "quantity": float(i["quantity"]), "line_total": float(i["line_total"])} for i in items]})
+        return {"session_id": session_id, "table_id": s["table_id"], "voided_payments": ids, "voided_amount": paid}
+    return _run(work)
+
+
+class RefundLine(BaseModel):
+    item_id: int
+    quantity: float
+
+
+class RefundItemsReq(BaseModel):
+    items: List[RefundLine] = []
+    amount: Optional[float] = None      # hoàn số tiền tự nhập (không theo món)
+    reason: str
+    request_id: str
+
+
+@router.post(P + "/sessions/{session_id}/refund-items")
+def mini_bill_refund_items(session_id: int, payload: RefundItemsReq, request: Request):
+    """Trả món (hoàn đúng tiền các món chọn) hoặc hoàn một số tiền. Chia vào các lần thu, mới nhất trước."""
+    _client_guard(request)
+
+    def work(conn):
+        user = _auth(conn, request)
+        s = _session(conn, session_id, lock=True)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.refund", branch_id=s["branch_id"])
+        why = _reason(payload.reason)
+        rid = (payload.request_id or "").strip()[:60]
+        if not rid:
+            raise ValueError("Thiếu request_id.")
+        dup = conn.execute(
+            text("SELECT amount FROM pos_mini_bill_log WHERE session_id=:s AND action='ITEM_REFUND' AND detail->>'request_id'=:r"),
+            {"s": session_id, "r": rid},
+        ).scalar()
+        if dup is not None:
+            return {"amount": float(dup), "idempotent": True}
+        pays = _completed_payments(conn, session_id, lock=True)
+        left = sum(float(p["amount"]) - float(p["refunded"]) for p in pays)
+        if left <= 0:
+            raise ValueError("Bill không còn tiền để hoàn.")
+        lines, amount = [], 0.0
+        if payload.items:
+            items = {i["id"]: i for i in _session_items(conn, session_id)}
+            done = _returned_qty(conn, session_id)
+            sub = sum(float(i["line_total"]) for i in items.values())
+            grand = float(conn.execute(
+                text("SELECT COALESCE(SUM(grand_total),0) FROM orders WHERE dining_session_id=:s AND status NOT IN ('cancelled','void')"),
+                {"s": session_id}).scalar())
+            factor = (grand / sub) if sub > 0 else 1.0          # chia đều phần giảm giá của bill
+            for ln in payload.items:
+                it = items.get(ln.item_id)
+                if not it:
+                    raise ValueError("Món không thuộc bill này.")
+                q = round(float(ln.quantity), 2)
+                can_q = float(it["quantity"]) - done.get(it["id"], 0)
+                if q <= 0 or q > can_q + 1e-9:
+                    raise ValueError(f"{it['name']}: trả tối đa {can_q:g}.")
+                a = round(float(it["line_total"]) * q / float(it["quantity"]) * factor)
+                amount += a
+                lines.append({"item_id": it["id"], "name": it["name"], "quantity": q, "amount": a})
+        elif payload.amount:
+            amount = round(float(payload.amount))
+        if amount <= 0:
+            raise ValueError("Chọn món cần trả hoặc nhập số tiền.")
+        if amount > left + 0.5:
+            raise ValueError(f"Chỉ còn hoàn được tối đa {left:,.0f}đ.".replace(",", "."))
+        amount = min(amount, left)
+        label = ("Trả món: " + ", ".join(f"{l['quantity']:g} {l['name']}" for l in lines) + " · " if lines else "") + why
+        rest, done_refunds, k = amount, [], 0
+        for p in reversed(pays):
+            can_p = float(p["amount"]) - float(p["refunded"])
+            if rest <= 0 or can_p <= 0:
+                continue
+            a = min(rest, can_p)
+            k += 1
+            r = _ops.refund_payment(conn, actor_user_id=user["user_id"], payment_id=p["id"], refund_type="REFUND",
+                                    amount=a, reason=label[:500], request_id=f"{rid}-{k}")
+            _crm.reverse_after_refund(conn, actor_user_id=user["user_id"], payment_id=p["id"], refund_request_id=f"{rid}-{k}")
+            done_refunds.append({"refund_id": r["id"], "payment_id": p["id"], "method": p["method"], "amount": a})
+            rest -= a
+        _blog(conn, branch_id=s["branch_id"], session_id=session_id, action="ITEM_REFUND", user_id=user["user_id"],
+              amount=amount, reason=why, detail={"request_id": rid, "table": s["table_name"], "items": lines, "refunds": done_refunds})
+        return {"amount": amount, "refunds": done_refunds, "items": lines}
+    return _run(work)
+
+
+class MethodReq(BaseModel):
+    method: str
+    reason: str
+
+
+@router.post(P + "/payments/{payment_id}/method")
+def mini_bill_method(payment_id: int, payload: MethodReq, request: Request):
+    """Đổi cách thanh toán (tiền mặt <-> chuyển khoản) của lần thu trong ca đang mở."""
+    _client_guard(request)
+
+    def work(conn):
+        user = _auth(conn, request)
+        p = conn.execute(
+            text("SELECT id, branch_id, dining_session_id, method, amount, status, source, paid_at FROM payments WHERE id=:i FOR UPDATE"),
+            {"i": payment_id},
+        ).mappings().first()
+        if not p or p["source"] != POS_SOURCE or p["status"] != "completed":
+            raise ValueError("Không tìm thấy lần thu tiền này.")
+        _need_manager(conn, user["user_id"], p["branch_id"])
+        why = _reason(payload.reason)
+        to = (payload.method or "").strip().upper()
+        if to not in {"CASH", "QR"}:
+            raise ValueError("Chỉ đổi được Tiền mặt / Chuyển khoản.")
+        if to == p["method"]:
+            raise ValueError("Cách thanh toán không đổi.")
+        if conn.execute(text("SELECT COUNT(*) FROM pos_refunds WHERE payment_id=:i"), {"i": payment_id}).scalar():
+            raise ValueError("Lần thu này đã hoàn tiền, không đổi được.")
+        _same_shift(conn, p["branch_id"], [dict(p)])
+        conn.execute(text("UPDATE payments SET method=:m WHERE id=:i"), {"m": to, "i": payment_id})
+        s = _session(conn, p["dining_session_id"])
+        _blog(conn, branch_id=p["branch_id"], session_id=p["dining_session_id"], action="METHOD", user_id=user["user_id"],
+              amount=float(p["amount"]), reason=why,
+              detail={"payment_id": payment_id, "from": p["method"], "to": to, "table": s["table_name"]})
+        return {"payment_id": payment_id, "from": p["method"], "to": to}
+    return _run(work)
+
+
+class VoidReq(BaseModel):
+    reason: str
+    quantity: Optional[float] = None
+
+
+@router.post(P + "/items/{item_id}/void")
+def mini_item_void(item_id: int, payload: VoidReq, request: Request):
+    """Hủy món đã gửi bếp (chưa thu tiền). Bếp thấy thẻ ĐÃ HỦY."""
+    _client_guard(request)
+
+    def work(conn):
+        user = _auth(conn, request)
+        it = conn.execute(
+            text("""
+                SELECT oi.id, oi.order_id, oi.status, oi.quantity, oi.line_total, oi.unit_price,
+                       oi.product_name_snapshot AS name, o.status AS order_status, o.branch_id, o.dining_session_id, o.source
+                FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.id=:i FOR UPDATE OF oi, o
+            """),
+            {"i": item_id},
+        ).mappings().first()
+        if not it or it["source"] != POS_SOURCE:
+            raise ValueError("Không tìm thấy món.")
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.cancel", branch_id=it["branch_id"])
+        why = _reason(payload.reason)
+        if it["order_status"] == "draft":
+            raise ValueError("Món chưa gửi bếp: bấm − để bớt.")
+        if it["order_status"] != "confirmed":
+            raise ValueError("Bill đã thu tiền: dùng Trả món ở Lịch sử bill.")
+        if it["status"] in ("cancelled", "void"):
+            raise ValueError("Món đã hủy rồi.")
+        s = _open_session(conn, it["dining_session_id"], lock=True)
+        qty = float(it["quantity"])
+        q = round(float(payload.quantity), 2) if payload.quantity else qty
+        if q <= 0 or q > qty + 1e-9:
+            raise ValueError(f"Hủy tối đa {qty:g}.")
+        part = round(float(it["line_total"]) * q / qty)
+        if q < qty - 1e-9:
+            nq = round(qty - q, 2)
+            conn.execute(text("UPDATE order_items SET quantity=:q, line_total=:t WHERE id=:i"),
+                         {"q": nq, "t": float(it["line_total"]) - part, "i": item_id})
+            to = it["status"]
+        else:
+            conn.execute(text("UPDATE order_items SET status='void' WHERE id=:i"), {"i": item_id})
+            to = "void"
+        conn.execute(
+            text("""INSERT INTO order_item_events(order_item_id,event_type,from_status,to_status,user_id,note)
+                    VALUES(:i,'VOIDED',:f,:t,:u,:n)"""),
+            {"i": item_id, "f": it["status"], "t": to, "u": user["user_id"], "n": f"Hủy {q:g}: {why}"[:300]},
+        )
+        _recalculate_order(conn, order_id=it["order_id"])
+        order_left = conn.execute(
+            text("SELECT COUNT(*) FROM order_items WHERE order_id=:o AND status NOT IN ('cancelled','void')"), {"o": it["order_id"]}
+        ).scalar()
+        if not order_left:
+            conn.execute(text("UPDATE orders SET status='cancelled' WHERE id=:o"), {"o": it["order_id"]})
+        closed = False
+        live = conn.execute(
+            text("SELECT COUNT(*) FROM orders WHERE dining_session_id=:s AND status NOT IN ('cancelled','void')"), {"s": s["id"]}
+        ).scalar()
+        if not live and not _completed_payments(conn, s["id"]):
+            conn.execute(text("UPDATE dining_sessions SET status='closed', closed_at=now(), closed_by=:u WHERE id=:s"),
+                         {"u": user["user_id"], "s": s["id"]})
+            if s["table_id"]:
+                conn.execute(text("UPDATE restaurant_tables SET status='available' WHERE id=:t AND status='occupied'"), {"t": s["table_id"]})
+            closed = True
+        _blog(conn, branch_id=it["branch_id"], session_id=s["id"], action="ITEM_VOID", user_id=user["user_id"],
+              amount=part, reason=why,
+              detail={"item_id": item_id, "name": it["name"], "quantity": q, "kitchen_status": it["status"], "table": s["table_name"]})
+        return {"item_id": item_id, "voided_quantity": q, "amount": part, "session_closed": closed}
+    return _run(work)
+
+
+def _log_rows(conn, where, params):
+    return [dict(x) for x in conn.execute(
+        text("""
+            SELECT l.id, l.session_id, l.action, l.amount, l.reason, l.detail, l.created_at,
+                   u.full_name AS user_name, t.name AS table_name, ds.status AS session_status,
+                   COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.dining_session_id=l.session_id AND p.status='completed'),0) AS paid_now
+            FROM pos_mini_bill_log l
+            LEFT JOIN users u ON u.id=l.user_id
+            LEFT JOIN dining_sessions ds ON ds.id=l.session_id
+            LEFT JOIN restaurant_tables t ON t.id=ds.table_id
+            WHERE """ + where + " ORDER BY l.id DESC LIMIT 300"),
+        params,
+    ).mappings().all()]
+
+
+@router.get(P + "/bill-log")
+def mini_bill_log(branch_id: int, request: Request, business_date: Optional[str] = None, session_id: Optional[int] = None):
+    """Nhật ký sửa / hủy món / hoàn / đổi cách thu / in lại: theo ngày hoặc theo 1 bill."""
+    def work(conn):
+        user = _auth(conn, request)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.history", branch_id=branch_id)
+        if session_id:
+            return _log_rows(conn, "l.branch_id=:b AND l.session_id=:s", {"b": branch_id, "s": session_id})
+        d = business_date or datetime.now(branch_tz(conn, branch_id)).date().isoformat()
+        return _log_rows(conn, "l.branch_id=:b AND (l.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date=CAST(:d AS date)",
+                         {"b": branch_id, "d": d})
+    return _run(work)
+
+
+@router.get(P + "/sessions/{session_id}/bill")
+def mini_bill_info(session_id: int, request: Request):
+    """Cho màn chi tiết bill: các lần thu (còn hoàn được bao nhiêu), món (đã trả bao nhiêu), nhật ký, có sửa được không."""
+    def work(conn):
+        user = _auth(conn, request)
+        s = _session(conn, session_id)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.history", branch_id=s["branch_id"])
+        pays = _completed_payments(conn, session_id)
+        sh = _ops._open_cashier_shift(conn, branch_id=s["branch_id"])
+        for p in pays:
+            p["in_shift"] = bool(sh and p["paid_at"] >= sh["opened_at"])
+        done = _returned_qty(conn, session_id)
+        items = _session_items(conn, session_id)
+        for i in items:
+            i["returned"] = done.get(i["id"], 0)
+        return {"session": s, "payments": pays, "items": items, "shift_open": bool(sh),
+                "log": _log_rows(conn, "l.session_id=:s", {"s": session_id})}
+    return _run(work)
+
+
+@router.get(P + "/kitchen-voids")
+def mini_kitchen_voids(branch_id: int, request: Request):
+    """Món vừa bị hủy trong 90 phút (bếp có thể đang làm) để màn Bếp hiện thẻ ĐÃ HỦY."""
+    def work(conn):
+        user = _auth(conn, request)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.view", branch_id=branch_id)
+        return _log_rows(conn, "l.branch_id=:b AND l.action='ITEM_VOID' AND l.created_at>now()-interval '90 minutes'"
+                               " AND l.detail->>'kitchen_status' IN ('confirmed','preparing','ready')", {"b": branch_id})
+    return _run(work)
+
+
+@router.post(P + "/sessions/{session_id}/reprint")
+def mini_bill_reprint(session_id: int, request: Request):
+    """Ghi 1 lần in lại; hóa đơn in ra có dòng BẢN IN LẠI lần N."""
+    _client_guard(request)
+
+    def work(conn):
+        user = _auth(conn, request)
+        s = _session(conn, session_id)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.view", branch_id=s["branch_id"])
+        _blog(conn, branch_id=s["branch_id"], session_id=session_id, action="REPRINT", user_id=user["user_id"],
+              detail={"table": s["table_name"]})
+        n = conn.execute(text("SELECT COUNT(*) FROM pos_mini_bill_log WHERE session_id=:s AND action='REPRINT'"),
+                         {"s": session_id}).scalar()
+        return {"reprint": int(n)}
+    return _run(work)
+
+
+def log_reprint(conn, session_id, user_id):
+    """Trang hóa đơn mở với ?reprint=1: ghi 1 lần in lại (cùng giao dịch với lúc dựng hóa đơn)."""
+    s = _session(conn, session_id)
+    _blog(conn, branch_id=s["branch_id"], session_id=session_id, action="REPRINT", user_id=user_id,
+          detail={"table": s["table_name"]})
+
+
+def receipt_marks(conn, session_id):
+    """Cho trang hóa đơn: số lần in lại, số lần sửa, các khoản đã hoàn."""
+    out = {"reprint": 0, "reopen": 0, "reopen_at": None, "refunds": []}
+    if conn.execute(text("SELECT to_regclass('public.pos_mini_bill_log')")).scalar():
+        m = conn.execute(
+            text("""SELECT COUNT(*) FILTER (WHERE action='REPRINT') AS reprint, COUNT(*) FILTER (WHERE action='REOPEN') AS reopen,
+                    MAX(created_at) FILTER (WHERE action='REOPEN') AS reopen_at
+                    FROM pos_mini_bill_log WHERE session_id=:s"""), {"s": session_id}).mappings().one()
+        out.update(reprint=int(m["reprint"]), reopen=int(m["reopen"]), reopen_at=m["reopen_at"])
+    out["refunds"] = [dict(x) for x in conn.execute(
+        text("SELECT amount, reason, method FROM pos_refunds WHERE dining_session_id=:s ORDER BY id"), {"s": session_id}
+    ).mappings().all()]
+    return out
