@@ -4761,6 +4761,20 @@ def payment_print_mark_printed(
     }
 
 
+def _b80_q(q):  # THIP_MINI_BILL80_V1
+    try:
+        f = float(q)
+        return str(int(f)) if f == int(f) else ("%g" % f)
+    except Exception:
+        return str(q)
+
+
+def _b80_m(m):  # THIP_MINI_BILL80_V1
+    k = str(m or "")
+    return {"CASH": "Tiền mặt", "QR": "Chuyển khoản", "BANK_TRANSFER": "Chuyển khoản", "TRANSFER": "Chuyển khoản",
+            "CARD": "Thẻ", "MOMO": "MoMo", "VNPAY": "VNPay"}.get(k.upper(), k)
+
+
 def _b9_head(m):  # THIP_MINI_BILL9_V1
     out = ""
     if m.get("reopen"):
@@ -4775,7 +4789,7 @@ def _b9_refunds(m):  # THIP_MINI_BILL9_V1
     import html as _h
     rows = ""
     for r in m.get("refunds") or []:
-        rows += (f"<div class='row'><span>Hoàn ({_h.escape(str(r.get('method') or ''))})</span><strong>-{float(r['amount']):,.0f}đ</strong></div>"
+        rows += (f"<div class='row'><span>Hoàn ({_h.escape(_b80_m(r.get('method')))})</span><strong>-{float(r['amount']):,.0f}đ</strong></div>"
                  f"<div class='note'>{_h.escape(str(r.get('reason') or ''))}</div>")
     if rows:
         tot = sum(float(r["amount"]) for r in m["refunds"])
@@ -4933,12 +4947,16 @@ def payment_print_receipt_page(
             {note}
           </td>
 
-          <td class="right">
-            {item['quantity']}
+          <td class="qty">
+            {_b80_q(item['quantity'])}
           </td>
 
           <td class="right">
-            {float(line_total):,.0f}
+            {float(unit_price or 0):,.0f}
+          </td>
+
+          <td class="right">
+            <b>{float(line_total):,.0f}</b>
           </td>
         </tr>
         """
@@ -4954,7 +4972,7 @@ def payment_print_receipt_page(
         payment_html+=f"""
         <div class="row">
           <span>
-            {html.escape(str(pay['method']))}
+            {html.escape(_b80_m(pay['method']))}
           </span>
 
           <strong>
@@ -4986,19 +5004,36 @@ Hóa đơn {html.escape(str(h['session_code']))}
 
 <style>
 
-@page {{
+@page {{ /* THIP_MINI_BILL80_V1 */
  size:{int(width)}mm auto;
- margin:3mm;
+ margin:0;
+}}
+
+html, body {{
+ -webkit-print-color-adjust:exact;
+ print-color-adjust:exact;
 }}
 
 body {{
- width:{int(width)-6}mm;
+ width:{72 if int(width)>=80 else 48}mm;
  margin:0 auto;
+ padding:2mm 0 4mm;
  font-family:
   Arial,
   sans-serif;
- color:#111;
+ color:#000;
+ font-size:{13 if int(width)>=80 else 11}px;
+ line-height:1.3;
+}}
+
+th {{
+ border-bottom:1px solid #000;
  font-size:12px;
+}}
+
+td.qty {{
+ text-align:center;
+ white-space:nowrap;
 }}
 
 .center {{
@@ -5006,7 +5041,7 @@ body {{
 }}
 
 .store {{
- font-size:20px;
+ font-size:22px;
  font-weight:900;
 }}
 
@@ -5016,8 +5051,8 @@ body {{
 }}
 
 .sep {{
- border-top:1px dashed #555;
- margin:9px 0;
+ border-top:1px dashed #000;
+ margin:6px 0;
 }}
 
 table {{
@@ -5040,18 +5075,19 @@ td {{
  display:flex;
  justify-content:space-between;
  gap:10px;
- margin:5px 0;
+ margin:3px 0;
 }}
 
 .total {{
- font-size:17px;
+ font-size:20px;
  font-weight:900;
 }}
 
 .note {{
- font-size:10px;
- color:#555;
- margin-top:2px;
+ font-size:11px;
+ color:#000;
+ font-style:italic;
+ margin-top:1px;
 }}
 
 button {{
@@ -5111,9 +5147,10 @@ button {{
 
  <thead>
   <tr>
-   <th>Món</th>
-   <th class="right">SL</th>
-   <th class="right">Tiền</th>
+   <th style="text-align:left">Món</th>
+   <th>SL</th>
+   <th class="right">Đ.giá</th>
+   <th class="right">T.tiền</th>
   </tr>
  </thead>
 
@@ -5162,6 +5199,16 @@ button {{
 </button>
 
 <script>
+(function(){{ /* THIP_MINI_BILL80_V1 */
+ var fit=function(){{
+  var bt=document.querySelector('button'), e=bt?bt.previousElementSibling:null;
+  var px=e?e.offsetTop+e.offsetHeight:document.body.scrollHeight;
+  var h=Math.ceil(px*25.4/96)+8, s=document.getElementById('b80pg');
+  if(!s){{ s=document.createElement('style'); s.id='b80pg'; document.head.appendChild(s); }}
+  s.textContent='@page{{size:{int(width)}mm '+h+'mm;margin:0}}';
+ }};
+ fit(); window.addEventListener('load',fit); window.addEventListener('beforeprint',fit);
+}})();
 {auto_js}
 </script>
 
