@@ -319,6 +319,16 @@ def web_pos_page():
     )
 
 
+# THIP_POS_MINI_V1: Telegram Mini App (dùng chung API webpos)
+@router.get("/pos/mini")
+@router.get("/pos/mini/")
+def web_pos_mini_page():
+    return FileResponse(
+        "/opt/thip/web/pos-mini/index.html",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 # ======================================================================
 # AUTH
 # ======================================================================

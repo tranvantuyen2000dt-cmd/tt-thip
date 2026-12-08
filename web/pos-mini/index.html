@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>THIP POS</title>
+<!-- THIP_POS_MINI_V1: Telegram Mini App dùng chung API /api/v1/webpos (trà sữa, cafe, quán ốc...) -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+ --bg:var(--tg-theme-bg-color,#f4f6f9);--card:var(--tg-theme-secondary-bg-color,#fff);
+ --tx:var(--tg-theme-text-color,#1b2430);--mut:var(--tg-theme-hint-color,#7b8794);
+ --ac:var(--tg-theme-button-color,#e8590c);--act:var(--tg-theme-button-text-color,#fff);
+ --busy:#e8590c;--ok:#2b8a3e;--line:rgba(127,127,127,.18)
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:15px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+button{font:inherit;border:0;border-radius:12px;cursor:pointer}
+input{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 12px;width:100%}
+.hide{display:none!important}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 12px 6px;border-bottom:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:8px}
+.grow{flex:1;min-width:0}
+.title{font-weight:700;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--mut);font-size:12.5px}
+select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 8px;max-width:48vw}
+.tabs{display:flex;gap:6px;margin-top:8px}
+.tabs button{flex:1;padding:8px;background:var(--card);color:var(--tx)}
+.tabs button.on{background:var(--ac);color:var(--act);font-weight:600}
+main{padding:12px 12px 120px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:9px}
+.tbl{background:var(--card);border-radius:14px;padding:12px 8px;text-align:center;min-height:82px;border:2px solid transparent}
+.tbl b{display:block;font-size:17px}
+.tbl.busy{border-color:var(--busy)}
+.tbl.busy .amt{color:var(--busy);font-weight:700}
+.tbl .amt{font-size:13px;margin-top:4px;color:var(--mut)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:6px}
+.chips button{white-space:nowrap;padding:7px 12px;background:var(--card);color:var(--tx);border-radius:20px}
+.chips button.on{background:var(--ac);color:var(--act)}
+.menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.it{position:relative;background:var(--card);border-radius:12px;padding:12px 10px;text-align:left;color:var(--tx);min-height:66px}
+.it .p{color:var(--mut);font-size:13px;margin-top:3px}
+.it .q{position:absolute;top:-6px;right:-6px;background:var(--busy);color:#fff;border-radius:14px;min-width:26px;height:26px;line-height:26px;text-align:center;font-weight:700;font-size:14px}
+.it:active{transform:scale(.97)}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.big{width:100%;padding:13px;background:var(--ac);color:var(--act);font-weight:700;font-size:16px}
+.ghost{padding:9px 12px;background:transparent;color:var(--ac);border:1px solid var(--ac)}
+.lines{max-height:34vh;overflow:auto;margin-bottom:8px}
+.ln{display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line)}
+.ln .n{flex:1;min-width:0}
+.ln .n small{display:block;color:var(--mut)}
+.qb{width:34px;height:34px;background:var(--bg);color:var(--tx);font-size:19px;font-weight:700}
+.ln .v{min-width:26px;text-align:center;font-weight:700}
+.tot{display:flex;justify-content:space-between;font-weight:700;font-size:17px;margin:4px 0 8px}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.kpi div{background:var(--card);border-radius:12px;padding:10px}
+.kpi b{display:block;font-size:18px}
+.sheet{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
+.sheet>div{background:var(--bg);width:100%;border-radius:18px 18px 0 0;padding:16px 14px calc(16px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto}
+.seg{display:flex;gap:8px;margin:8px 0}
+.seg button{flex:1;padding:12px;background:var(--card);color:var(--tx);border:2px solid transparent}
+.seg button.on{border-color:var(--ac);font-weight:700}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:50;background:#222;color:#fff;padding:10px 14px;border-radius:10px;max-width:90vw;font-size:14px}
+.err{background:#c92a2a}
+.center{max-width:380px;margin:12vh auto 0;padding:0 18px}
+.opt{display:block;width:100%;text-align:left;padding:11px;margin:5px 0;background:var(--card);color:var(--tx);border:2px solid transparent}
+.opt.on{border-color:var(--ac)}
+.muted{color:var(--mut)}
+.loading{opacity:.55;pointer-events:none}
+</style>
+</head>
+<body>
+
+<div id="login" class="center hide">
+ <div class="title" style="font-size:22px">THIP POS</div>
+ <p class="muted">Đăng nhập bằng mã nhân viên (hoặc số điện thoại) và PIN web.</p>
+ <input id="l-id" placeholder="Mã NV / SĐT" autocomplete="username">
+ <div style="height:8px"></div>
+ <input id="l-pin" placeholder="PIN (6–12 số)" type="password" inputmode="numeric" autocomplete="current-password">
+ <div style="height:12px"></div>
+ <button class="big" id="l-btn">Đăng nhập</button>
+</div>
+
+<div id="app" class="hide">
+ <header>
+  <div class="row">
+   <button id="back" class="ghost hide" style="padding:6px 10px">‹</button>
+   <div class="grow"><div class="title" id="h-title">Bàn</div><div class="sub" id="h-sub"></div></div>
+   <select id="branch"></select>
+  </div>
+  <div class="tabs" id="tabs"><button data-t="tables" class="on">Bàn</button><button data-t="report">Doanh thu</button></div>
+ </header>
+ <main id="main"></main>
+ <div class="bar hide" id="bar"></div>
+</div>
+
+<div id="sheet" class="sheet hide"><div id="sheet-in"></div></div>
+
+<script>
+"use strict";
+const tg = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData !== undefined ? Telegram.WebApp : null;
+const CLIENT = "web-pos-v1";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = v => Math.round(Number(v) || 0).toLocaleString("vi-VN") + "đ";
+const S = {me:null, branchId:null, tab:"tables", tables:[], sales:{}, menu:[], cat:null, cur:null, order:null, items:[], choices:{}, shift:null, busy:false};
+
+function toast(msg, err){ const d=document.createElement("div"); d.className="toast"+(err?" err":""); d.textContent=msg; document.body.appendChild(d); setTimeout(()=>d.remove(), err?3500:1800); }
+function haptic(k){ try{ tg && tg.HapticFeedback && (k==="err"? tg.HapticFeedback.notificationOccurred("error") : k==="ok"? tg.HapticFeedback.notificationOccurred("success") : tg.HapticFeedback.impactOccurred("light")); }catch(e){} }
+
+async function api(url, opt={}){
+ const o={credentials:"include", ...opt, headers:{...(opt.headers||{})}};
+ if(o.method && o.method!=="GET"){ o.headers["X-THIP-Client"]=CLIENT; if(o.body!==undefined){ o.headers["Content-Type"]="application/json"; o.body=JSON.stringify(o.body); } }
+ const r=await fetch(url,o); let d={}; try{ d=await r.json(); }catch(e){}
+ if(r.status===401 && !url.includes("web-auth/login")){ showLogin(); throw new Error("Hết phiên đăng nhập"); }
+ if(!r.ok) throw new Error(typeof d.detail==="string"? d.detail : `Lỗi ${r.status}`);
+ return d;
+}
+const post=(u,b)=>api(u,{method:"POST",body:b||{}});
+const can=p=>S.me && S.me.permissions.includes(p);
+const rid=()=> (crypto.randomUUID ? crypto.randomUUID() : Date.now()+"-"+Math.random());
+
+/* ---------- đăng nhập ---------- */
+function showLogin(){ $("#app").classList.add("hide"); $("#login").classList.remove("hide"); $("#l-id").value=localStorage.getItem("pm_id")||""; }
+$("#l-btn").onclick=async()=>{
+ const id=$("#l-id").value.trim(), pin=$("#l-pin").value.trim();
+ if(!id||!pin) return toast("Nhập mã và PIN",1);
+ $("#l-btn").classList.add("loading");
+ try{ await post("/api/v1/web-auth/login",{identifier:id,pin}); localStorage.setItem("pm_id",id); $("#l-pin").value=""; await boot(); }
+ catch(e){ toast(e.message,1); haptic("err"); }
+ finally{ $("#l-btn").classList.remove("loading"); }
+};
+
+async function boot(){
+ const d=await api("/api/v1/web-auth/me");
+ S.me={...d.user, permissions:d.permissions||[], branches:d.branches||[]};
+ if(!S.me.branches.length){ toast("Tài khoản chưa được gán chi nhánh",1); return showLogin(); }
+ const saved=Number(localStorage.getItem("pm_branch"));
+ S.branchId=S.me.branches.some(b=>b.id===saved)? saved : S.me.branches[0].id;
+ $("#branch").innerHTML=S.me.branches.map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join("");
+ $("#branch").value=S.branchId; $("#branch").classList.toggle("hide", S.me.branches.length<2);
+ $("#login").classList.add("hide"); $("#app").classList.remove("hide");
+ await loadBranch();
+}
+$("#branch").onchange=async e=>{ S.branchId=Number(e.target.value); localStorage.setItem("pm_branch",S.branchId); S.cur=null; await loadBranch(); };
+
+async function loadBranch(){
+ const [m,sh]=await Promise.all([
+  api(`/api/v1/webpos/menu?branch_id=${S.branchId}`),
+  api(`/api/v1/webpos/shift/current?branch_id=${S.branchId}`).catch(()=>({data:null}))
+ ]);
+ S.menu=(m.data||[]).slice().sort((a,b)=>a.id-b.id); S.shift=sh.data && sh.data.status==="OPEN"? sh.data : null; S.choices={};
+ const cats=[...new Set(S.menu.map(p=>p.category_name||"Khác"))]; S.cat=cats[0]||null;
+ S.tab="tables"; await showTables();
+}
+
+/* ---------- danh sách bàn ---------- */
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{ S.tab=b.dataset.t; S.cur=null; S.tab==="tables"? showTables() : showReport(); });
+function setTabs(){ document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.tab)); $("#tabs").classList.toggle("hide",!!S.cur); $("#back").classList.toggle("hide",!S.cur); }
+function shiftLine(){ return S.shift? `Ca mở ${new Date(S.shift.opened_at).toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"})}` : "Chưa mở ca thu ngân"; }
+
+async function showTables(){
+ S.cur=null; S.order=null; setTabs(); if(tg) tg.BackButton.hide();
+ $("#h-title").textContent=(S.me.branches.find(b=>b.id===S.branchId)||{}).name||"Bàn";
+ $("#h-sub").textContent=`${S.me.full_name} · ${shiftLine()}`;
+ const [t,s]=await Promise.all([api(`/api/v1/webpos/tables?branch_id=${S.branchId}`), api(`/api/v1/webpos/open-sales?branch_id=${S.branchId}`)]);
+ S.tables=(t.data||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),"vi",{numeric:true})); S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id) S.sales[x.table_id]=x; });
+ const busy=Object.keys(S.sales).length;
+ $("#main").innerHTML=`<div class="sub" style="margin-bottom:8px">${busy} bàn đang có khách · bấm vào bàn để gọi món</div>
+  <div class="grid">${S.tables.map(x=>{ const sa=S.sales[x.id];
+   return `<button class="tbl ${sa?"busy":""}" data-id="${x.id}"><b>${esc(x.name)}</b><div class="amt">${sa? money(sa.grand_total) : (x.effective_status==="occupied"?"đang dùng":"trống")}</div>${sa?`<div class="sub">${new Date(sa.opened_at).toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"})}</div>`:""}</button>`; }).join("")}</div>`;
+ document.querySelectorAll(".tbl").forEach(b=>b.onclick=()=>openTable(Number(b.dataset.id)));
+ renderShiftBar();
+}
+function renderShiftBar(){
+ const bar=$("#bar");
+ if(S.shift || !can("pos.shift.manage")){ bar.classList.add("hide"); return; }
+ bar.classList.remove("hide");
+ bar.innerHTML=`<button class="big" id="open-shift">Mở ca thu ngân</button>`;
+ $("#open-shift").onclick=openShiftSheet;
+}
+function openShiftSheet(){
+ sheet(`<div class="title">Mở ca thu ngân</div><p class="muted">Tiền mặt đầu ca trong két:</p>
+  <input id="sh-cash" inputmode="numeric" value="0"><div style="height:12px"></div><button class="big" id="sh-go">Mở ca</button>`);
+ $("#sh-go").onclick=async()=>{ try{ await post("/api/v1/webpos/shift/open",{branch_id:S.branchId,opening_cash:num($("#sh-cash").value)}); closeSheet(); toast("Đã mở ca"); await loadBranch(); }catch(e){ toast(e.message,1); } };
+}
+const num=v=>Number(String(v).replace(/[^\d]/g,""))||0;
+
+/* ---------- một bàn: gọi món ---------- */
+async function openTable(id){
+ S.cur=S.tables.find(t=>t.id===id); setTabs();
+ if(tg){ tg.BackButton.show(); }
+ $("#h-title").textContent=S.cur.name; $("#h-sub").textContent="Chạm món để thêm 1";
+ await loadOrder(); renderTable();
+}
+$("#back").onclick=()=>showTables();
+if(tg) tg.BackButton.onClick(()=>{ if(!$("#sheet").classList.contains("hide")) closeSheet(); else if(S.cur) showTables(); });
+
+async function loadOrder(){
+ const sa=S.sales[S.cur.id];
+ if(!sa){ S.order=null; S.items=[]; return; }
+ const d=await api(`/api/v1/webpos/orders/${sa.order_id}`);
+ S.order=d.data.order; S.items=(d.data.items||[]).filter(i=>!["cancelled","void"].includes(i.status));
+}
+function qtyOf(pid){ return S.items.filter(i=>i.product_id===pid).reduce((a,i)=>a+Number(i.quantity),0); }
+
+function renderTable(){
+ const cats=[...new Set(S.menu.map(p=>p.category_name||"Khác"))];
+ const list=S.menu.filter(p=>(p.category_name||"Khác")===S.cat);
+ $("#main").innerHTML=`<div class="chips">${cats.map(c=>`<button class="${c===S.cat?"on":""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+  <div class="menu">${list.map(p=>{const q=qtyOf(p.id);return `<button class="it" data-p="${p.id}"><div>${esc(p.name)}</div><div class="p">${money(p.base_price)}</div>${q?`<span class="q">${q}</span>`:""}</button>`}).join("")||'<p class="muted">Chưa có món</p>'}</div>`;
+ document.querySelectorAll(".chips button").forEach(b=>b.onclick=()=>{ S.cat=b.dataset.c; renderTable(); });
+ document.querySelectorAll(".it").forEach(b=>b.onclick=()=>tapItem(Number(b.dataset.p), b));
+ renderBar();
+}
+function renderBar(){
+ const bar=$("#bar"); bar.classList.remove("hide");
+ const locked=S.order && S.order.status!=="draft";
+ const total=S.order? S.order.grand_total : 0;
+ bar.innerHTML=`<div class="lines">${S.items.map(i=>`<div class="ln"><div class="n">${esc(i.product_name_snapshot)}${i.variant_name_snapshot?` (${esc(i.variant_name_snapshot)})`:""}<small>${money(i.unit_price)}${i.note?" · "+esc(i.note):""}</small></div>
+   ${locked?"":`<button class="qb" data-m="${i.id}">−</button>`}<span class="v">${Number(i.quantity)}</span>${locked?"":`<button class="qb" data-a="${i.id}">+</button>`}</div>`).join("")}</div>
+  ${S.order && Number(S.order.discount_total)>0?`<div class="row sub"><span class="grow">Giảm giá</span><span>−${money(S.order.discount_total)}</span></div>`:""}
+  <div class="tot"><span>${S.items.length? "Tổng":"Bàn trống"}</span><span>${money(total)}</span></div>
+  ${S.order? `<button class="big" id="pay">Tính tiền ${money(total)}</button>` : ""}
+  ${locked?`<div class="sub" style="margin-top:6px">Đơn đã chốt trên máy POS, chỉ còn thu tiền.</div>`:""}`;
+ bar.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>changeQty(Number(b.dataset.m),-1));
+ bar.querySelectorAll("[data-a]").forEach(b=>b.onclick=()=>changeQty(Number(b.dataset.a),+1));
+ const p=$("#pay"); if(p) p.onclick=paySheet;
+}
+
+/* các thao tác ghi xếp hàng lần lượt để 2 lần chạm nhanh không đụng nhau */
+let chain=Promise.resolve();
+function queue(fn){ chain=chain.then(fn).catch(e=>{ toast(e.message,1); haptic("err"); return reloadTable(); }); return chain; }
+async function reloadTable(){ if(!S.cur) return; const s=await api(`/api/v1/webpos/open-sales?branch_id=${S.branchId}`); S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id) S.sales[x.table_id]=x; }); await loadOrder(); renderTable(); }
+
+async function ensureOrder(){
+ if(S.order) return S.order.id;
+ const r=await post("/api/v1/webpos/sessions/open",{branch_id:S.branchId,table_id:S.cur.id});
+ S.sales[S.cur.id]={session_id:r.data.session_id,order_id:r.data.order_id,table_id:S.cur.id,grand_total:0,opened_at:new Date().toISOString()};
+ return r.data.order_id;
+}
+async function getChoices(pid){
+ if(!S.choices[pid]){ const d=await api(`/api/v1/webpos/products/${pid}/choices?branch_id=${S.branchId}`); S.choices[pid]=d.data; }
+ return S.choices[pid];
+}
+function tapItem(pid, el){
+ if(S.order && S.order.status!=="draft") return toast("Đơn đã chốt, tính tiền trước rồi mở bàn lại",1);
+ haptic(); const badge=el.querySelector(".q"); if(badge) badge.textContent=Number(badge.textContent)+1; else el.insertAdjacentHTML("beforeend",'<span class="q">1</span>');
+ queue(async()=>{
+  const ch=await getChoices(pid);
+  if((ch.variants||[]).length || (ch.option_groups||[]).length){ await reloadTable(); return choiceSheet(pid, ch); }
+  const oid=await ensureOrder();
+  const same=S.items.find(i=>i.product_id===pid && !i.variant_id && !i.note && i.status==="draft" && !(i.options||[]).length);
+  if(same) await post(`/api/v1/webpos/items/${same.id}/quantity`,{quantity:Number(same.quantity)+1});
+  else await post(`/api/v1/webpos/orders/${oid}/items`,{product_id:pid,quantity:1});
+  await reloadTable();
+ });
+}
+function changeQty(itemId, d){
+ const it=S.items.find(i=>i.id===itemId); if(!it) return; haptic();
+ queue(async()=>{
+  const q=Number(it.quantity)+d;
+  if(q>0) await post(`/api/v1/webpos/items/${itemId}/quantity`,{quantity:q});
+  else{
+   await post(`/api/v1/webpos/items/${itemId}/remove`,{});
+   if(S.items.length===1){ try{ await post(`/api/v1/webpos/orders/${S.order.id}/cancel`,{note:"Bớt hết món (mini app)"}); }catch(e){ toast("Đã bớt hết món. Bàn vẫn mở vì tài khoản không có quyền hủy.",1); } }
+  }
+  await reloadTable();
+ });
+}
+function choiceSheet(pid, ch){
+ const sel={variant:(ch.variants||[])[0]?.id||null, opts:{}};
+ const draw=()=>{
+  sheet(`<div class="title">${esc(ch.product.name)}</div>
+   ${(ch.variants||[]).length?`<div class="sub" style="margin-top:8px">Loại</div>${ch.variants.map(v=>`<button class="opt ${sel.variant===v.id?"on":""}" data-v="${v.id}">${esc(v.name)} ${Number(v.price_delta)?`<span class="muted">+${money(v.price_delta)}</span>`:""}</button>`).join("")}`:""}
+   ${(ch.option_groups||[]).map(g=>`<div class="sub" style="margin-top:8px">${esc(g.name)}${g.max_select>1?` (tối đa ${g.max_select})`:""}</div>${(g.options||[]).map(o=>`<button class="opt ${sel.opts[o.id]?"on":""}" data-g="${g.id}" data-o="${o.id}">${esc(o.name)} ${Number(o.price_delta)?`<span class="muted">+${money(o.price_delta)}</span>`:""}</button>`).join("")}`).join("")}
+   <div style="height:12px"></div><button class="big" id="ch-add">Thêm vào bàn</button>`);
+  document.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ sel.variant=Number(b.dataset.v); draw(); });
+  document.querySelectorAll("[data-o]").forEach(b=>b.onclick=()=>{
+   const g=(ch.option_groups||[]).find(x=>x.id===Number(b.dataset.g)), oid=Number(b.dataset.o);
+   if(sel.opts[oid]) delete sel.opts[oid];
+   else{ const inG=(g.options||[]).filter(o=>sel.opts[o.id]); if(g.max_select<=1) inG.forEach(o=>delete sel.opts[o.id]); else if(inG.length>=g.max_select) return toast(`Tối đa ${g.max_select}`,1); sel.opts[oid]=1; }
+   draw();
+  });
+  $("#ch-add").onclick=()=>{
+   for(const g of ch.option_groups||[]){ const n=(g.options||[]).filter(o=>sel.opts[o.id]).length; if(n<(g.min_select||0)) return toast(`Chọn ${g.name}`,1); }
+   closeSheet();
+   queue(async()=>{ const oid=await ensureOrder();
+    await post(`/api/v1/webpos/orders/${oid}/items`,{product_id:pid,quantity:1,variant_id:sel.variant,options:Object.keys(sel.opts).map(id=>({option_id:Number(id),quantity:1}))});
+    await reloadTable(); });
+  };
+ };
+ draw();
+}
+
+/* ---------- tính tiền ---------- */
+function paySheet(){
+ const o=S.order; let method="CASH";
+ const draw=()=>{
+  sheet(`<div class="title">Tính tiền · ${esc(S.cur.name)}</div>
+   <div class="card" style="margin-top:10px">${S.items.map(i=>`<div class="row"><span class="grow">${Number(i.quantity)} × ${esc(i.product_name_snapshot)}</span><span>${money(i.line_total)}</span></div>`).join("")}
+    <div class="row sub" style="margin-top:6px"><span class="grow">Tạm tính</span><span>${money(o.subtotal)}</span></div>
+    ${Number(o.discount_total)>0?`<div class="row sub"><span class="grow">Giảm giá</span><span>−${money(o.discount_total)}</span></div>`:""}
+    <div class="tot" style="margin-top:6px"><span>Phải thu</span><span>${money(o.grand_total)}</span></div></div>
+   ${can("pos.discount") && o.status==="draft"?`<div class="row"><input id="dc" class="grow" inputmode="numeric" placeholder="Giảm giá (đ)"><button class="ghost" id="dc-go">Giảm</button></div>`:""}
+   <div class="seg"><button data-m="CASH" class="${method==="CASH"?"on":""}">💵 Tiền mặt</button><button data-m="QR" class="${method==="QR"?"on":""}">🏦 Chuyển khoản</button></div>
+   ${S.shift?"":`<p style="color:#c92a2a">Chưa mở ca thu ngân, chưa thu tiền được.${can("pos.shift.manage")?"":" Nhờ quản lý mở ca."}</p>`}
+   <button class="big" id="pay-go" ${S.shift?"":"disabled style='opacity:.5'"}>Đã thu ${money(o.grand_total)}</button>`);
+  document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{ method=b.dataset.m; draw(); });
+  const dg=$("#dc-go"); if(dg) dg.onclick=async()=>{ const v=num($("#dc").value); if(!v) return;
+   try{ await post(`/api/v1/webpos/orders/${o.id}/discount`,{discount_type:"AMOUNT",discount_value:v,reason:"Giảm tại bàn (mini app)"}); await loadOrder(); Object.assign(o,S.order); draw(); renderBar(); }catch(e){ toast(e.message,1); } };
+  $("#pay-go").onclick=()=>doPay(method);
+ };
+ draw();
+}
+async function doPay(method){
+ const btn=$("#pay-go"); btn.classList.add("loading");
+ try{
+  const sa=S.sales[S.cur.id];
+  if(S.order.status==="draft") await post(`/api/v1/webpos/orders/${S.order.id}/confirm`,{});
+  const ss=await api(`/api/v1/webpos/sessions/${sa.session_id}`);
+  const due=Number(ss.data.outstanding);
+  if(due>0) await post(`/api/v1/webpos/sessions/${sa.session_id}/payments`,{method,amount:due,request_id:rid()});
+  closeSheet(); haptic("ok"); toast(`Đã thu ${money(due)} · ${S.cur.name}`); await showTables();
+ }catch(e){ btn.classList.remove("loading"); toast(e.message,1); haptic("err"); await reloadTable(); }
+}
+
+/* ---------- doanh thu ---------- */
+async function showReport(){
+ setTabs(); $("#bar").classList.add("hide");
+ $("#h-sub").textContent=`${S.me.full_name} · ${shiftLine()}`;
+ if(!can("pos.dashboard")){ $("#main").innerHTML=`<div class="card muted">Tài khoản này không xem doanh thu.</div>`; return; }
+ const d=(await api(`/api/v1/webpos/dashboard/today?branch_id=${S.branchId}`)).data;
+ $("#main").innerHTML=`<div class="sub" style="margin-bottom:8px">Hôm nay ${new Date().toLocaleDateString("vi-VN")}</div>
+  <div class="kpi"><div>Doanh thu<b>${money(d.net_sales)}</b></div><div>Số bill<b>${d.order_count}</b></div>
+   <div>Tiền mặt<b>${money(d.cash_sales)}</b></div><div>Chuyển khoản<b>${money(d.qr_sales)}</b></div>
+   <div>Giảm giá<b>${money(d.discount_total)}</b></div><div>Bill TB<b>${money(d.average_ticket)}</b></div></div>
+  <div class="card" style="margin-top:10px"><b>Bán chạy</b>${(d.top_items||[]).map(i=>`<div class="row" style="margin-top:6px"><span class="grow">${Number(i.quantity)} × ${esc(i.product_name)}</span><span>${money(i.revenue)}</span></div>`).join("")||'<div class="muted">Chưa có</div>'}</div>
+  ${S.shift?`<div class="card"><b>Ca đang mở</b><div class="row sub" style="margin-top:6px"><span class="grow">Tiền mặt dự kiến trong két</span><span>${money(S.shift.expected_cash)}</span></div>
+   ${can("pos.shift.manage")?`<div style="height:8px"></div><button class="ghost" id="close-shift" style="width:100%">Đóng ca</button>`:""}</div>`:""}`;
+ const cs=$("#close-shift"); if(cs) cs.onclick=closeShiftSheet;
+}
+function closeShiftSheet(){
+ sheet(`<div class="title">Đóng ca</div><p class="muted">Đếm tiền mặt thực tế trong két:</p><input id="cs-cash" inputmode="numeric">
+  <div style="height:8px"></div><input id="cs-note" placeholder="Ghi chú (nếu lệch)"><div style="height:12px"></div><button class="big" id="cs-go">Đóng ca</button>`);
+ $("#cs-go").onclick=async()=>{ try{ const r=await post("/api/v1/webpos/shift/close",{branch_id:S.branchId,actual_cash:num($("#cs-cash").value),note:$("#cs-note").value||null});
+  closeSheet(); const x=r.data||{}; toast(x.difference_cash!=null? `Đã đóng ca. Lệch ${money(x.difference_cash)}` : "Đã đóng ca"); await loadBranch(); }catch(e){ toast(e.message,1); } };
+}
+
+/* ---------- bảng trượt ---------- */
+function sheet(html){ $("#sheet-in").innerHTML=html; $("#sheet").classList.remove("hide"); if(tg) tg.BackButton.show(); }
+function closeSheet(){ $("#sheet").classList.add("hide"); if(tg && !S.cur) tg.BackButton.hide(); }
+$("#sheet").onclick=e=>{ if(e.target.id==="sheet") closeSheet(); };
+
+if(tg){ tg.ready(); tg.expand(); try{ tg.disableVerticalSwipes && tg.disableVerticalSwipes(); }catch(e){} }
+boot().catch(()=>showLogin());
+</script>
+</body>
+</html>
