@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>THIP POS</title>
 <!-- THIP_POS_MINI_V1: Telegram Mini App dùng chung API /api/v1/webpos (trà sữa, cafe, quán ốc...) -->
+<!-- THIP_POS_MINI_V2: tab Quản lý (thêm/sửa giá/tạm hết món, thêm nhóm, thêm/đổi tên/khóa bàn) qua /api/v1/webpos/admin/* -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
@@ -68,6 +69,13 @@ main{padding:12px 12px 120px}
 .opt.on{border-color:var(--ac)}
 .muted{color:var(--mut)}
 .loading{opacity:.55;pointer-events:none}
+.arow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:transparent;color:var(--tx);padding:10px 2px;border-bottom:1px solid var(--line);border-radius:0}
+.arow:last-child{border-bottom:0}
+.arow .pr{font-weight:600}
+.tag{font-size:11.5px;padding:2px 7px;border-radius:9px;background:#fff0f0;color:#c92a2a;margin-left:6px}
+.off{opacity:.5}
+.tbl.dis{opacity:.45;border-style:dashed;border-color:var(--mut)}
+label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 </style>
 </head>
 <body>
@@ -89,7 +97,7 @@ main{padding:12px 12px 120px}
    <div class="grow"><div class="title" id="h-title">Bàn</div><div class="sub" id="h-sub"></div></div>
    <select id="branch"></select>
   </div>
-  <div class="tabs" id="tabs"><button data-t="tables" class="on">Bàn</button><button data-t="report">Doanh thu</button></div>
+  <div class="tabs" id="tabs"><button data-t="tables" class="on">Bàn</button><button data-t="report">Doanh thu</button><button data-t="admin" id="tab-admin" class="hide">Quản lý</button></div>
  </header>
  <main id="main"></main>
  <div class="bar hide" id="bar"></div>
@@ -106,7 +114,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const money = v => Math.round(Number(v) || 0).toLocaleString("vi-VN") + "đ";
 const S = {me:null, branchId:null, tab:"tables", tables:[], sales:{}, menu:[], cat:null, cur:null, order:null, items:[], choices:{}, shift:null, busy:false};
 
-function toast(msg, err){ const d=document.createElement("div"); d.className="toast"+(err?" err":""); d.textContent=msg; document.body.appendChild(d); setTimeout(()=>d.remove(), err?3500:1800); }
+function toast(msg, err){ document.querySelectorAll(".toast").forEach(x=>x.remove()); const d=document.createElement("div"); d.className="toast"+(err?" err":""); d.textContent=msg; document.body.appendChild(d); setTimeout(()=>d.remove(), err?3500:1800); }
 function haptic(k){ try{ tg && tg.HapticFeedback && (k==="err"? tg.HapticFeedback.notificationOccurred("error") : k==="ok"? tg.HapticFeedback.notificationOccurred("success") : tg.HapticFeedback.impactOccurred("light")); }catch(e){} }
 
 async function api(url, opt={}){
@@ -119,7 +127,10 @@ async function api(url, opt={}){
 }
 const post=(u,b)=>api(u,{method:"POST",body:b||{}});
 const can=p=>S.me && S.me.permissions.includes(p);
-const rid=()=> (crypto.randomUUID ? crypto.randomUUID() : Date.now()+"-"+Math.random());
+const patch=(u,b)=>api(u,{method:"PATCH",body:b||{}});
+const canMenu=()=>can("pos.menu.manage"), canTbl=()=>can("pos.table.manage");
+const byName=(a,b)=>String(a.name).localeCompare(String(b.name),"vi",{numeric:true});
+const rid=()=>(crypto.randomUUID ? crypto.randomUUID() : Date.now()+"-"+Math.random());
 
 /* ---------- đăng nhập ---------- */
 function showLogin(){ $("#app").classList.add("hide"); $("#login").classList.remove("hide"); $("#l-id").value=localStorage.getItem("pm_id")||""; }
@@ -141,6 +152,7 @@ async function boot(){
  $("#branch").innerHTML=S.me.branches.map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join("");
  $("#branch").value=S.branchId; $("#branch").classList.toggle("hide", S.me.branches.length<2);
  $("#login").classList.add("hide"); $("#app").classList.remove("hide");
+ $("#tab-admin").classList.toggle("hide", !(canMenu()||canTbl()));
  await loadBranch();
 }
 $("#branch").onchange=async e=>{ S.branchId=Number(e.target.value); localStorage.setItem("pm_branch",S.branchId); S.cur=null; await loadBranch(); };
@@ -156,7 +168,7 @@ async function loadBranch(){
 }
 
 /* ---------- danh sách bàn ---------- */
-document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{ S.tab=b.dataset.t; S.cur=null; S.tab==="tables"? showTables() : showReport(); });
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{ S.tab=b.dataset.t; S.cur=null; S.tab==="tables"? showTables() : S.tab==="report"? showReport() : showAdmin(); });
 function setTabs(){ document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===S.tab)); $("#tabs").classList.toggle("hide",!!S.cur); $("#back").classList.toggle("hide",!S.cur); }
 function shiftLine(){ return S.shift? `Ca mở ${new Date(S.shift.opened_at).toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"})}` : "Chưa mở ca thu ngân"; }
 
@@ -165,7 +177,8 @@ async function showTables(){
  $("#h-title").textContent=(S.me.branches.find(b=>b.id===S.branchId)||{}).name||"Bàn";
  $("#h-sub").textContent=`${S.me.full_name} · ${shiftLine()}`;
  const [t,s]=await Promise.all([api(`/api/v1/webpos/tables?branch_id=${S.branchId}`), api(`/api/v1/webpos/open-sales?branch_id=${S.branchId}`)]);
- S.tables=(t.data||[]).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name),"vi",{numeric:true})); S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id) S.sales[x.table_id]=x; });
+ S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id) S.sales[x.table_id]=x; });
+ S.tables=(t.data||[]).filter(x=>x.stored_status!=="disabled"||S.sales[x.id]).sort(byName);
  const busy=Object.keys(S.sales).length;
  $("#main").innerHTML=`<div class="sub" style="margin-bottom:8px">${busy} bàn đang có khách · bấm vào bàn để gọi món</div>
   <div class="grid">${S.tables.map(x=>{ const sa=S.sales[x.id];
@@ -346,6 +359,128 @@ function closeShiftSheet(){
   <div style="height:8px"></div><input id="cs-note" placeholder="Ghi chú (nếu lệch)"><div style="height:12px"></div><button class="big" id="cs-go">Đóng ca</button>`);
  $("#cs-go").onclick=async()=>{ try{ const r=await post("/api/v1/webpos/shift/close",{branch_id:S.branchId,actual_cash:num($("#cs-cash").value),note:$("#cs-note").value||null});
   closeSheet(); const x=r.data||{}; toast(x.difference_cash!=null? `Đã đóng ca. Lệch ${money(x.difference_cash)}` : "Đã đóng ca"); await loadBranch(); }catch(e){ toast(e.message,1); } };
+}
+
+/* ---------- quản lý: món + bàn (THIP_POS_MINI_V2) ---------- */
+const AD={sub:"menu", menu:null, layout:null};
+async function refreshMenu(){
+ const m=await api(`/api/v1/webpos/menu?branch_id=${S.branchId}`);
+ S.menu=(m.data||[]).slice().sort((a,b)=>a.id-b.id); S.choices={};
+ const cats=[...new Set(S.menu.map(p=>p.category_name||"Khác"))]; if(!cats.includes(S.cat)) S.cat=cats[0]||null;
+}
+async function showAdmin(){
+ setTabs(); $("#bar").classList.add("hide");
+ $("#h-sub").textContent=`${S.me.full_name} · Quản lý quán`;
+ if(!canMenu()&&!canTbl()){ $("#main").innerHTML=`<div class="card muted">Tài khoản này không có quyền quản lý.</div>`; return; }
+ if(AD.sub==="menu"&&!canMenu()) AD.sub="tables"; if(AD.sub==="tables"&&!canTbl()) AD.sub="menu";
+ const seg=`<div class="seg" id="ad-seg">${canMenu()?`<button data-s="menu" class="${AD.sub==="menu"?"on":""}">🍺 Món</button>`:""}${canTbl()?`<button data-s="tables" class="${AD.sub==="tables"?"on":""}">🪑 Bàn</button>`:""}</div>`;
+ try{
+  if(AD.sub==="menu"){ AD.menu=(await api(`/api/v1/webpos/admin/menu?branch_id=${S.branchId}`)).data; renderAdminMenu(seg); }
+  else{ AD.layout=(await api(`/api/v1/webpos/admin/layout?branch_id=${S.branchId}`)).data; renderAdminTables(seg); }
+ }catch(e){ $("#main").innerHTML=seg+`<div class="card muted">${esc(e.message)}</div>`; }
+ document.querySelectorAll("#ad-seg button").forEach(b=>b.onclick=()=>{ AD.sub=b.dataset.s; showAdmin(); });
+}
+function renderAdminMenu(seg){
+ const cats=(AD.menu.categories||[]).slice().sort((a,b)=>(a.sort_order-b.sort_order)||(a.id-b.id));
+ const prods=(AD.menu.products||[]).slice().sort((a,b)=>a.id-b.id);
+ const groups=cats.map(c=>({c, list:prods.filter(p=>p.category_id===c.id)}));
+ const loose=prods.filter(p=>!cats.some(c=>c.id===p.category_id)); if(loose.length) groups.push({c:{id:null,name:"Chưa có nhóm"}, list:loose});
+ $("#main").innerHTML=seg+`<div class="row" style="margin-bottom:10px"><button class="big grow" id="ad-addp">＋ Thêm món</button><button class="ghost" id="ad-addc">＋ Nhóm</button></div>
+  <div class="sub" style="margin-bottom:8px">${prods.filter(p=>p.is_active).length} món đang bán · chạm món để sửa giá hoặc báo tạm hết</div>
+  ${groups.map(g=>`<div class="card"><b>${esc(g.c.name)}</b> <span class="sub">(${g.list.length})</span>
+   ${g.list.map(p=>`<button class="arow ${p.is_active?"":"off"}" data-pe="${p.id}"><span class="grow">${esc(p.name)}${p.is_active?"":'<span class="tag">Tạm hết</span>'}</span><span class="pr">${money(p.base_price)}</span></button>`).join("")||'<div class="sub" style="margin-top:6px">Chưa có món</div>'}</div>`).join("")}`;
+ $("#ad-addp").onclick=()=>addProductSheet();
+ $("#ad-addc").onclick=addCategorySheet;
+ document.querySelectorAll("[data-pe]").forEach(b=>b.onclick=()=>editProductSheet(prods.find(p=>p.id===Number(b.dataset.pe))));
+}
+function addProductSheet(catId, keepMsg){
+ const cats=(AD.menu.categories||[]).slice().sort((a,b)=>(a.sort_order-b.sort_order)||(a.id-b.id));
+ if(!cats.length) return toast("Thêm nhóm món trước",1);
+ sheet(`<div class="title">Thêm món mới</div>${keepMsg?`<div class="sub" style="color:var(--ok)">${esc(keepMsg)}</div>`:""}
+  <label class="f">Tên món</label><input id="np-name" placeholder="VD: Ốc hương xào bơ">
+  <label class="f">Giá bán (đồng)</label><input id="np-price" inputmode="numeric" placeholder="VD: 85000">
+  <label class="f">Nhóm</label><select id="np-cat" style="width:100%;max-width:none;padding:11px">${cats.map(c=>`<option value="${c.id}" ${c.id===catId?"selected":""}>${esc(c.name)}</option>`).join("")}</select>
+  <div style="height:14px"></div><button class="big" id="np-go">Lưu món</button>
+  <div style="height:8px"></div><button class="ghost" id="np-more" style="width:100%">Lưu và thêm món khác cùng nhóm</button>`);
+ $("#np-price").oninput=e=>{ const v=num(e.target.value); e.target.value=v? v.toLocaleString("vi-VN"):""; };
+ const save=async more=>{
+  const name=$("#np-name").value.trim(), price=num($("#np-price").value), cat=Number($("#np-cat").value);
+  if(!name) return toast("Nhập tên món",1); if(!price) return toast("Nhập giá",1);
+  try{ const r=await post("/api/v1/webpos/admin/products",{branch_id:S.branchId,name,base_price:price,category_id:cat});
+   const pid=r.data && (r.data.id||r.data.product_id);
+   /* POS tạo món ở trạng thái chưa bán; Mini App bật bán ngay */
+   if(pid) await patch(`/api/v1/webpos/admin/products/${pid}`,{branch_id:S.branchId,is_active:true});
+   haptic("ok"); await refreshMenu(); AD.menu=(await api(`/api/v1/webpos/admin/menu?branch_id=${S.branchId}`)).data;
+   if(more) addProductSheet(cat, `Đã thêm ${name} · ${money(price)}`); else { closeSheet(); toast(`Đã thêm ${name}`); showAdmin(); }
+  }catch(e){ toast(e.message,1); }
+ };
+ $("#np-go").onclick=()=>save(false); $("#np-more").onclick=()=>save(true);
+ setTimeout(()=>$("#np-name").focus(),50);
+}
+function addCategorySheet(){
+ sheet(`<div class="title">Thêm nhóm món</div><label class="f">Tên nhóm</label><input id="nc-name" placeholder="VD: ỐC, NGHÊU SÒ, MÓN NHẬU">
+  <div style="height:14px"></div><button class="big" id="nc-go">Lưu nhóm</button>`);
+ $("#nc-go").onclick=async()=>{ const name=$("#nc-name").value.trim(); if(!name) return toast("Nhập tên nhóm",1);
+  try{ await post("/api/v1/webpos/admin/categories",{branch_id:S.branchId,name}); closeSheet(); toast(`Đã thêm nhóm ${name}`); await showAdmin(); }catch(e){ toast(e.message,1); } };
+}
+function editProductSheet(p){
+ let active=!!p.is_active;
+ const draw=()=>{
+  sheet(`<div class="title">${esc(p.name)}</div>
+   <label class="f">Giá bán (đồng)</label><input id="ep-price" inputmode="numeric" value="${Math.round(p.base_price).toLocaleString("vi-VN")}">
+   <div class="seg"><button data-a="1" class="${active?"on":""}">✅ Đang bán</button><button data-a="0" class="${active?"":"on"}">⛔ Tạm hết</button></div>
+   <div class="sub">Tạm hết: món ẩn khỏi màn gọi món, bật lại lúc nào cũng được. Muốn đổi tên món: báo tạm hết món cũ rồi thêm món mới.</div>
+   <div style="height:12px"></div><button class="big" id="ep-go">Lưu</button>`);
+  $("#ep-price").oninput=e=>{ const v=num(e.target.value); e.target.value=v? v.toLocaleString("vi-VN"):""; };
+  document.querySelectorAll(".seg [data-a]").forEach(b=>b.onclick=()=>{ const pr=$("#ep-price").value; active=b.dataset.a==="1"; draw(); $("#ep-price").value=pr; });
+  $("#ep-go").onclick=async()=>{ const price=num($("#ep-price").value); if(!price) return toast("Nhập giá",1);
+   try{ await patch(`/api/v1/webpos/admin/products/${p.id}`,{branch_id:S.branchId,base_price:price,is_active:active});
+    closeSheet(); toast(`Đã lưu ${p.name}`); await refreshMenu(); await showAdmin(); }catch(e){ toast(e.message,1); } };
+ };
+ draw();
+}
+function renderAdminTables(seg){
+ const tbs=(AD.layout.tables||[]).slice().sort(byName);
+ $("#main").innerHTML=seg+`<div class="row" style="margin-bottom:10px"><button class="big grow" id="ad-addt">＋ Thêm bàn</button></div>
+  <div class="sub" style="margin-bottom:8px">${tbs.filter(t=>t.status!=="disabled").length} bàn đang dùng · chạm bàn để đổi tên hoặc tạm khóa</div>
+  <div class="grid">${tbs.map(t=>`<button class="tbl ${t.status==="disabled"?"dis":""}" data-te="${t.id}"><b>${esc(t.name)}</b><div class="amt">${t.status==="disabled"?"tạm khóa":t.open_session_id?"có khách":"trống"}</div></button>`).join("")}</div>`;
+ $("#ad-addt").onclick=()=>addTablesSheet(tbs);
+ document.querySelectorAll("[data-te]").forEach(b=>b.onclick=()=>editTableSheet(tbs.find(t=>t.id===Number(b.dataset.te))));
+}
+function addTablesSheet(tbs){
+ const maxN=Math.max(0,...tbs.map(t=>Number((String(t.name).match(/(\d+)\s*$/)||[])[1]||0)));
+ sheet(`<div class="title">Thêm bàn</div><div class="sub">Đang có ${tbs.length} bàn, bàn số lớn nhất là ${maxN}.</div>
+  <label class="f">Thêm mấy bàn?</label><input id="nt-n" inputmode="numeric" value="1">
+  <label class="f">Tên bàn (để trống = đánh số tiếp: Bàn ${maxN+1}, Bàn ${maxN+2}...)</label><input id="nt-name" placeholder="VD: Bàn VIP 1 (chỉ khi thêm 1 bàn)">
+  <div style="height:14px"></div><button class="big" id="nt-go">Thêm</button>`);
+ $("#nt-go").onclick=async()=>{
+  const n=Math.min(50,num($("#nt-n").value)||1), custom=$("#nt-name").value.trim();
+  if(custom&&n>1) return toast("Đặt tên riêng thì chỉ thêm 1 bàn",1);
+  const codes=new Set(tbs.map(t=>String(t.code))), sample=(tbs.find(t=>/\d+$/.test(t.code||""))||{}).code;
+  const prefix=sample? sample.replace(/\d+$/,"") : `B${S.branchId}-`;
+  const btn=$("#nt-go"); btn.classList.add("loading"); let made=0, k=maxN;
+  try{
+   for(let i=0;i<n;i++){
+    k++; let code=prefix+k; while(codes.has(code)) code=prefix+(++k); codes.add(code);
+    await post("/api/v1/webpos/admin/tables",{branch_id:S.branchId,name:custom||`Bàn ${k}`,code}); made++;
+   }
+   closeSheet(); toast(`Đã thêm ${made} bàn`); await showAdmin();
+  }catch(e){ btn.classList.remove("loading"); toast((made?`Đã thêm ${made} bàn, sau đó lỗi: `:"")+e.message,1); }
+ };
+}
+function editTableSheet(t){
+ let st=t.status==="disabled"?"disabled":"available";
+ const draw=()=>{
+  sheet(`<div class="title">${esc(t.name)}</div>
+   <label class="f">Tên bàn</label><input id="et-name" value="${esc(t.name)}">
+   <div class="seg"><button data-st="available" class="${st==="available"?"on":""}">✅ Đang dùng</button><button data-st="disabled" class="${st==="disabled"?"on":""}">🔒 Tạm khóa</button></div>
+   <div class="sub">Tạm khóa: bàn ẩn khỏi màn hình Bàn (bàn đang có khách thì phải tính tiền xong mới khóa được).</div>
+   <div style="height:12px"></div><button class="big" id="et-go">Lưu</button>`);
+  document.querySelectorAll("[data-st]").forEach(b=>b.onclick=()=>{ const nm=$("#et-name").value; st=b.dataset.st; draw(); $("#et-name").value=nm; });
+  $("#et-go").onclick=async()=>{ const name=$("#et-name").value.trim(); if(!name) return toast("Nhập tên bàn",1);
+   try{ await patch(`/api/v1/webpos/admin/tables/${t.id}`,{branch_id:S.branchId,name,status:st}); closeSheet(); toast(`Đã lưu ${name}`); await showAdmin(); }catch(e){ toast(e.message,1); } };
+ };
+ draw();
 }
 
 /* ---------- bảng trượt ---------- */
