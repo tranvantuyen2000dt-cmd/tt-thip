@@ -151,7 +151,7 @@ function planFeats(plan){ const p=(S.feat&&S.feat.plans||[]).find(x=>x.key===pla
 function featBox(el, plan, feats){
  const st={plan, feats:{...feats}};
  const draw=()=>{ el.innerHTML=`<div class="seg">${["BASIC","STANDARD","FULL","CUSTOM"].map(k=>`<button data-pl="${k}" class="${st.plan===k?"on":""}">${PLAN_VI[k]}</button>`).join("")}</div>
-   ${(S.feat?S.feat.features:[]).map(f=>`<label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-top:8px"><input type="checkbox" data-fk="${f.key}" ${st.feats[f.key]?"checked":""}><span><b>${esc(f.name)}</b><div class="sub">${esc(f.desc)}</div></span></label>`).join("")}`;
+   ${(S.feat?S.feat.features:[]).map(f=>`<label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-top:8px"><input type="checkbox" data-fk="${f.key}" ${st.feats[f.key]?"checked":""} style="flex:none;width:22px;height:22px;padding:0;margin:2px 0 0"><span><b>${esc(f.name)}</b><div class="sub">${esc(f.desc)}</div></span></label>`).join("")}`;
   el.querySelectorAll("[data-pl]").forEach(b=>b.onclick=()=>{ st.plan=b.dataset.pl; if(st.plan!=="CUSTOM") st.feats=planFeats(st.plan); draw(); });
   el.querySelectorAll("[data-fk]").forEach(c=>c.onchange=()=>{ st.feats[c.dataset.fk]=c.checked; st.plan="CUSTOM"; draw(); }); };
  draw(); return ()=>({plan:st.plan, features:st.feats});
