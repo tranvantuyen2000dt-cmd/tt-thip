@@ -191,6 +191,46 @@ def sys_features_save(store_id: int, payload: FeatureSave, request: Request):
     return _run(work)
 
 
+class OwnerCreate(BaseModel):
+    owner_name: str
+    owner_phone: Optional[str] = None
+    pin: str
+
+
+@router.post(A + "/stores/{store_id}/owner-create")
+def sys_owner_create(store_id: int, payload: OwnerCreate, request: Request):
+    """POS13d: quán cũ (VD THIP01 tạo trước /pos/admin) chưa có tài khoản chủ mã = mã quán -> tạo, quyền MANAGER mọi chi nhánh của quán.
+    Dùng lại hàm tạo tài khoản của pos_admin (cùng cách tạo quán mới)."""
+    _client_guard(request)
+
+    def work(conn):
+        from app.pos_admin import _log, _store, _clean, _phone, _phone_free, _new_user, _grant, ORG
+        user = _is_sysadmin(conn, request)
+        s = _store(conn, store_id)
+        code = (s["code"] or "").upper()
+        if not code:
+            raise ValueError("Quán chưa có mã.")
+        if conn.execute(text("SELECT EXISTS(SELECT 1 FROM employees WHERE organization_id=:o AND upper(employee_code)=:c)"),
+                        {"o": ORG, "c": code}).scalar():
+            raise ValueError(f"Mã {code} đã có tài khoản — dùng Đặt PIN.")
+        name = _clean(payload.owner_name)
+        if len(name) < 2:
+            raise ValueError("Nhập tên chủ quán.")
+        if not re.fullmatch(r"\d{6,12}", payload.pin or ""):
+            raise ValueError("PIN 6–12 chữ số.")
+        phone = _phone(payload.owner_phone)
+        _phone_free(conn, phone)
+        bids = conn.execute(text("SELECT id FROM branches WHERE store_id=:s ORDER BY id"), {"s": store_id}).scalars().all()
+        if not bids:
+            raise ValueError("Quán chưa có chi nhánh.")
+        uid = _new_user(conn, code=code, name=name, phone=phone, pin=payload.pin)
+        for b in bids:
+            _grant(conn, uid, "MANAGER", b)
+        _log(conn, user["user_id"], "OWNER_CREATE", store_id, {"user_id": uid, "code": code, "branches": list(bids)})
+        return {"owner_code": code, "owner_name": name, "branches": len(bids)}
+    return _run(work)
+
+
 @router.get(P + "/features")
 def mini_features(branch_id: int, request: Request):
     def work(conn):

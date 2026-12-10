@@ -224,8 +224,11 @@ function storeSheet(s){
   <div style="height:10px"></div><button class="big" id="e-save">Lưu thay đổi</button>
   ${S.feat?`<div class="card" style="margin-top:12px"><b>📦 Gói & tính năng</b><div class="sub">Tắt tính năng: mục đó ẩn khỏi app của quán và máy chủ chặn luôn. Dữ liệu cũ giữ nguyên, bật lại là dùng tiếp.</div><div id="e-feat"></div>
    <div style="height:8px"></div><button class="big" id="e-feat-go">Lưu gói</button></div>`:""}
-  <div class="card" style="margin-top:12px"><b>Chủ quán ${esc(s.code)}</b><div class="sub">Quên PIN: đặt PIN mới, chủ quán bị đăng xuất khỏi mọi máy.</div>
-   <div class="row" style="margin-top:8px"><input id="e-pin" inputmode="numeric" placeholder="PIN mới 6–12 số" maxlength="12"><button class="ghost" id="e-pin-go" style="flex:none">Đặt PIN</button></div></div>
+  ${s.owner_name?`<div class="card" style="margin-top:12px"><b>Chủ quán ${esc(s.code)}</b><div class="sub">Quên PIN: đặt PIN mới, chủ quán bị đăng xuất khỏi mọi máy.</div>
+   <div class="row" style="margin-top:8px"><input id="e-pin" inputmode="numeric" placeholder="PIN mới 6–12 số" maxlength="12"><button class="ghost" id="e-pin-go" style="flex:none">Đặt PIN</button></div></div>`
+  :`<div class="card" style="margin-top:12px" id="e-own"><b>Chủ quán ${esc(s.code)}: chưa có tài khoản</b><div class="sub">Quán tạo từ trước, chưa có tài khoản chủ. Tạo để chủ quán đăng nhập Mini App bằng mã ${esc(s.code)}.</div>
+   <label class="f">Tên chủ quán</label><input id="o-name"><label class="f">SĐT chủ quán (không bắt buộc)</label><input id="o-phone" inputmode="tel">
+   <label class="f">PIN 6–12 số</label><input id="o-pin" inputmode="numeric" maxlength="12"><div style="height:8px"></div><button class="big" id="o-go">Tạo tài khoản chủ quán</button></div>`}
   <div class="row"><a class="ghost grow" style="text-align:center;text-decoration:none;border-radius:12px" href="/pos/mini" target="_blank">📱 Mở Mini App</a>
    <button class="ghost grow ${s.status==="active"?"danger":""}" id="e-lock">${s.status==="active"?"🔒 Khóa quán":"🔓 Mở lại quán"}</button></div>
   <div class="card" style="margin-top:12px"><b>Nhật ký</b><div id="e-log" class="sub">Đang tải…</div></div>`);
@@ -238,14 +241,18 @@ function storeSheet(s){
  $("#e-save").onclick=()=>busy($("#e-save"),async()=>{
   const b={name:$("#e-name").value,address:$("#e-addr").value,phone:$("#e-phone").value,pay_mode:f.pay}; if(f.model) b.business_model=f.model;
   await patch(`${A}/stores/${s.id}`,b); toast("Đã lưu"); closeSheet(); show(); });
- $("#e-pin-go").onclick=()=>busy($("#e-pin-go"),async()=>{ const pin=$("#e-pin").value.trim();
+ if($("#o-go")) $("#o-go").onclick=()=>busy($("#o-go"),async()=>{ const b={owner_name:$("#o-name").value.trim(),owner_phone:$("#o-phone").value.trim(),pin:$("#o-pin").value.trim()};
+  if(b.owner_name.length<2) throw new Error("Nhập tên chủ quán"); if(!/^\d{6,12}$/.test(b.pin)) throw new Error("PIN 6–12 chữ số");
+  if(!confirm(`Tạo tài khoản chủ quán ${s.code} cho ${b.owner_name}?`)) return;
+  await post(`${A}/stores/${s.id}/owner-create`,b); toast(`Đã tạo — đăng nhập Mini App bằng mã ${s.code}`); closeSheet(); show(); });
+ if($("#e-pin-go")) $("#e-pin-go").onclick=()=>busy($("#e-pin-go"),async()=>{ const pin=$("#e-pin").value.trim();
   if(!/^\d{6,12}$/.test(pin)) throw new Error("PIN 6–12 chữ số");
   if(!confirm(`Đặt PIN mới cho chủ quán ${s.code}?`)) return;
   await post(`${A}/stores/${s.id}/owner-pin`,{pin}); toast("Đã đặt PIN mới"); $("#e-pin").value=""; });
  $("#e-lock").onclick=()=>busy($("#e-lock"),async()=>{ const lock=s.status==="active";
   if(!confirm(lock?`KHÓA quán ${s.name}? Mọi tài khoản của quán bị đăng xuất và không đăng nhập được.`:`Mở lại quán ${s.name}?`)) return;
   const r=(await post(`${A}/stores/${s.id}/status`,{active:!lock})).data; toast(lock?`Đã khóa ${r.users} tài khoản`:`Đã mở lại ${r.users} tài khoản`); closeSheet(); show(); });
- const ACT={STORE_CREATE:"Tạo quán",STORE_EDIT:"Sửa thông tin",STORE_LOCK:"Khóa quán",STORE_UNLOCK:"Mở lại quán",OWNER_PIN:"Đặt PIN chủ quán",STORE_FEATURES:"Đổi gói tính năng"};
+ const ACT={STORE_CREATE:"Tạo quán",STORE_EDIT:"Sửa thông tin",STORE_LOCK:"Khóa quán",STORE_UNLOCK:"Mở lại quán",OWNER_PIN:"Đặt PIN chủ quán",STORE_FEATURES:"Đổi gói tính năng",OWNER_CREATE:"Tạo tài khoản chủ quán"};
  api(`${A}/stores/${s.id}/log`).then(d=>{ const el=$("#e-log"); if(el) el.innerHTML=(d.data||[]).map(l=>`<div>${dt(l.created_at)} · ${ACT[l.action]||esc(l.action)} · ${esc(l.user_name||"")}</div>`).join("")||"Chưa có"; }).catch(()=>{});
 }
 
