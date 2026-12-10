@@ -201,6 +201,22 @@ def mini_features(branch_id: int, request: Request):
     return _run(work)
 
 
+@router.get(P + "/open-totals")
+def mini13_open_totals(branch_id: int, request: Request):
+    """POS13 sửa: ô bàn hiện tổng CẢ PHIÊN (open-sales cũ chỉ lấy đơn mới nhất). Cùng cách tính bill_total của sessions/{id}/detail."""
+    def work(conn):
+        user = _auth(conn, request)
+        require_permission(conn, user_id=user["user_id"], permission_code="pos.view", branch_id=branch_id)
+        rows = conn.execute(text("""
+            SELECT ds.id, COALESCE(SUM(o.grand_total),0) AS total
+            FROM dining_sessions ds
+            LEFT JOIN orders o ON o.dining_session_id=ds.id AND o.source='POS_V1' AND o.status NOT IN ('cancelled','void')
+            WHERE ds.branch_id=:b AND ds.source='POS_V1' AND ds.status='open'
+            GROUP BY ds.id"""), {"b": branch_id}).all()
+        return {str(r[0]): float(r[1]) for r in rows}
+    return _run(work)
+
+
 # ======================================================================= 2) TRANG KHÁCH: MÓN BÀN ĐÃ GỌI
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,80}$")
 ITEM_ST = {"draft": "WAIT", "confirmed": "COOKING", "preparing": "COOKING", "ready": "READY", "served": "SERVED"}

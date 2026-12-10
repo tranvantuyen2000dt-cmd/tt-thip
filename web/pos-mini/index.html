@@ -377,9 +377,10 @@ async function showTables(quiet){
  S.cur=null; S.det=null; setTabs(); if(tg) tg.BackButton.hide();
  $("#h-title").textContent=(S.me.branches.find(b=>b.id===B())||{}).name||"Bàn";
  $("#h-sub").textContent=`${S.me.full_name} · ${shiftLine()}`;
- const [t,s]=await Promise.all([api(`/api/v1/webpos/tables?branch_id=${B()}`), api(`/api/v1/webpos/open-sales?branch_id=${B()}`)]);
+ const [t,s,ot]=await Promise.all([api(`/api/v1/webpos/tables?branch_id=${B()}`), api(`/api/v1/webpos/open-sales?branch_id=${B()}`), api(`/api/v1/webpos/mini13/open-totals?branch_id=${B()}`).catch(()=>null)]);
  if(S.cur || S.tab!=="tables") return;
- S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id) S.sales[x.table_id]=x; });
+ const tot=(ot&&ot.data)||{}; /* POS13: tổng cả phiên, không chỉ lần gọi cuối */
+ S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id){ if(tot[x.session_id]!=null) x.grand_total=tot[x.session_id]; S.sales[x.table_id]=x; } });
  S.tables=(t.data||[]).filter(x=>x.stored_status!=="disabled"||S.sales[x.id]).sort(byName);
  const busy=Object.keys(S.sales).length;
  $("#main").innerHTML=`${S.guest.length?`<button class="alert" id="guest-go">🔔 ${S.guest.length} yêu cầu khách tự gọi món — bấm để duyệt</button>`:""}
@@ -503,7 +504,7 @@ document.addEventListener("touchstart",e=>{ const q=$("#q"); if(q&&document.acti
 /* các thao tác ghi xếp hàng lần lượt để 2 lần chạm nhanh không đụng nhau */
 let chain=Promise.resolve();
 function queue(fn){ chain=chain.then(fn).catch(e=>{ toast(e.message,1); haptic("err"); return reloadTable(); }); return chain; }
-async function reloadSales(){ const s=await api(`/api/v1/webpos/open-sales?branch_id=${B()}`); S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id) S.sales[x.table_id]=x; }); }
+async function reloadSales(){ const [s,ot]=await Promise.all([api(`/api/v1/webpos/open-sales?branch_id=${B()}`), api(`/api/v1/webpos/mini13/open-totals?branch_id=${B()}`).catch(()=>null)]); const tot=(ot&&ot.data)||{}; S.sales={}; (s.data||[]).forEach(x=>{ if(x.table_id){ if(tot[x.session_id]!=null) x.grand_total=tot[x.session_id]; S.sales[x.table_id]=x; } }); }
 async function reloadTable(){ if(!S.cur) return; await reloadSales(); await loadOrder(); if($("#grid")){ renderGrid(); renderBar(); setTabs(); } else renderTable(); }
 
 async function ensureDraft(){
