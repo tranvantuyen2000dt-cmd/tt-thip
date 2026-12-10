@@ -19,6 +19,9 @@ header{background:#fff;padding:12px 14px 0;position:sticky;top:0;z-index:20;bord
 .tabs button{flex:1;border:0;background:none;padding:10px 0;font-weight:700;color:var(--mu);border-bottom:3px solid transparent}
 .tabs button.on{color:var(--ac);border-color:var(--ac)}
 .badge{display:inline-block;min-width:20px;padding:1px 6px;border-radius:10px;background:var(--ac);color:#fff;font-size:12px;margin-left:4px}
+.srch{position:relative;margin:10px 0}
+.srch input{margin:0;padding:10px 38px 10px 12px;background:#f3f3f5;border-color:transparent;font-size:16px}
+.srch button{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:none;font-size:17px;color:var(--mu);width:34px;height:34px;display:none}
 .cats{display:flex;gap:8px;overflow-x:auto;padding:10px 14px;background:#fff;position:sticky;top:105px;z-index:15;border-bottom:1px solid var(--ln);scrollbar-width:none}
 .cats::-webkit-scrollbar{display:none}
 .cats button{flex:0 0 auto;border:1px solid var(--ln);background:#fff;border-radius:18px;padding:7px 14px;font-size:14px;white-space:nowrap}
@@ -72,6 +75,7 @@ textarea,input{width:100%;border:1px solid var(--ln);border-radius:10px;padding:
 <header>
  <div class="hd"><img id="logo" alt=""><div><div class="n" id="store">Đang tải…</div><div class="t" id="tbl"></div></div></div>
  <div class="tabs"><button id="tb-menu" class="on">Thực đơn</button><button id="tb-ord">Món đã gọi<span id="ord-n"></span></button></div>
+ <div class="srch" id="srch"><input id="q" type="text" inputmode="search" placeholder="🔍 Tìm món (gõ không dấu cũng được)" autocomplete="off" enterkeyhint="search"><button id="q-x" aria-label="Xóa">✕</button></div>
 </header>
 <div class="cats" id="cats"></div>
 <main id="main"><div class="empty">Đang tải thực đơn…</div></main>
@@ -83,7 +87,8 @@ textarea,input{width:100%;border:1px solid var(--ln);border-radius:10px;padding:
 const QR=location.pathname.split("/").filter(Boolean).pop(), Q=encodeURIComponent(QR);
 const KEY="thip_guest_v13_"+QR, TTL=6*3600e3;
 const $=s=>document.querySelector(s);
-let M=null, MM={}, ST=null, tab="menu", cat="", busy=false;
+let M=null, MM={}, ST=null, tab="menu", cat="", busy=false, QS="";
+const fold=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[đĐ]/g,"d").toLowerCase();
 let D=load();
 
 function money(v){ return Number(v||0).toLocaleString("vi-VN")+"đ"; }
@@ -126,7 +131,8 @@ function render(){
  $("#tb-menu").classList.toggle("on",tab==="menu"); $("#tb-ord").classList.toggle("on",tab==="ord");
  const wait=(ST?.requests||[]).filter(r=>r.status==="PENDING").length, nItems=(ST?.items||[]).length+wait;
  $("#ord-n").innerHTML=nItems?`<span class="badge">${nItems}</span>`:"";
- $("#cats").style.display=tab==="menu"?"flex":"none"; $("#cats").style.top=document.querySelector("header").offsetHeight+"px";
+ $("#srch").style.display=tab==="menu"?"block":"none";
+ $("#cats").style.display=(tab==="menu"&&!QS.trim())?"flex":"none"; $("#cats").style.top=document.querySelector("header").offsetHeight+"px";
  tab==="menu"? renderMenu() : renderOrders();
  const n=D.cart.reduce((a,c)=>a+c.qty,0), t=D.cart.reduce((a,c)=>a+c.qty*c.price,0);
  $("#bar").style.display=(n&&tab==="menu")?"block":"none"; $("#bar-n").textContent=`🛒 ${n} món · Xem giỏ`; $("#bar-t").textContent=money(t);
@@ -137,16 +143,20 @@ function renderMenu(){
  const groups={}; M.menu.forEach(p=>{ const c=p.category_name||"Khác"; (groups[c]=groups[c]||[]).push(p); });
  const names=Object.keys(groups);
  $("#cats").innerHTML=names.map(c=>`<button data-c="${esc(c)}" class="${c===cat?"on":""}">${esc(c)}</button>`).join("");
- document.querySelectorAll("#cats button").forEach(b=>b.onclick=()=>{ cat=b.dataset.c; const el=document.getElementById("c-"+names.indexOf(cat)); if(el) window.scrollTo({top:el.offsetTop-160,behavior:"smooth"}); document.querySelectorAll("#cats button").forEach(x=>x.classList.toggle("on",x===b)); });
+ document.querySelectorAll("#cats button").forEach(b=>b.onclick=()=>{ cat=b.dataset.c; const el=document.getElementById("c-"+names.indexOf(cat)); if(el) window.scrollTo({top:el.offsetTop-document.querySelector("header").offsetHeight-$("#cats").offsetHeight-6,behavior:"smooth"}); document.querySelectorAll("#cats button").forEach(x=>x.classList.toggle("on",x===b)); });
  const off=ST && ST.qr_order===false;
- $("#main").innerHTML=(off?`<div class="note">Quán đang nhận gọi món trực tiếp. Anh/chị xem thực đơn và gọi nhân viên để gọi món nhé.</div>`:"")+
-  names.map((c,ix)=>`<h3 id="c-${ix}">${esc(c)}</h3>`+groups[c].map(p=>{
+ const card=p=>{
    const img=(MM.images||{})[p.id], md=mode(p), inCart=D.cart.filter(x=>x.pid===p.id).reduce((a,x)=>a+x.qty,0);
    const price= md==="weight"? money(p.base_price)+"/kg" : md==="open"? "Thời giá" : money(p.base_price);
    const btn= off? "" : md!=="unit"? `<button class="ask" data-ask="${p.id}">Hỏi nhân viên</button>` : `<button class="add" data-add="${p.id}">+</button>`;
    return `<div class="p">${img?`<img src="/api/v1/guest/product-image/${p.id}.jpg?v=${img}" alt="" loading="lazy">`:`<div class="ph">🍽️</div>`}
     <div class="i"><div class="nm">${esc(p.name)}</div>${(p.option_groups||[]).some(g=>g.options.length)||p.variants?.length?`<div class="sb">Có tùy chọn</div>`:""}${inCart?`<div class="sb" style="color:var(--ac)">Đã chọn ${inCart}</div>`:""}
-    <div class="ft"><span class="pr">${price}</span>${btn}</div></div></div>`; }).join("")).join("");
+    <div class="ft"><span class="pr">${price}</span>${btn}</div></div></div>`; };
+ const words=fold(QS).trim().split(/\s+/).filter(Boolean); /* tìm món: gõ không dấu, nhiều từ đều phải có */
+ const hits=words.length? M.menu.filter(p=>{ const n=fold(p.name+" "+(p.category_name||"")); return words.every(w=>n.includes(w)); }) : null;
+ $("#main").innerHTML=(off?`<div class="note">Quán đang nhận gọi món trực tiếp. Anh/chị xem thực đơn và gọi nhân viên để gọi món nhé.</div>`:"")+
+  (hits? (hits.length? `<h3>Tìm thấy ${hits.length} món</h3>`+hits.map(card).join("") : `<div class="empty">Không thấy món nào khớp “${esc(QS.trim())}”.<br>Thử gõ ngắn hơn, VD “oc huong”.</div>`)
+   : names.map((c,ix)=>`<h3 id="c-${ix}">${esc(c)}</h3>`+groups[c].map(card).join("")).join(""));
  document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>pick(M.menu.find(p=>p.id===Number(b.dataset.add))));
  document.querySelectorAll("[data-ask]").forEach(b=>b.onclick=()=>toast("Món tính theo cân / thời giá – anh/chị vui lòng gọi nhân viên."));
 }
@@ -231,6 +241,9 @@ function renderOrders(){
    <div class="tot"><span>Tạm tính</span><span>${money(s.total)}</span></div><div class="mu" style="margin-top:4px">Thanh toán tại quầy hoặc gọi nhân viên. Giá cuối cùng theo hóa đơn của quán.</div></div>`:"");
 }
 $("#tb-menu").onclick=()=>{ tab="menu"; render(); window.scrollTo(0,0); };
+$("#q").oninput=()=>{ QS=$("#q").value; $("#q-x").style.display=QS?"block":"none"; if(M) render(); window.scrollTo(0,0); };
+$("#q").onkeydown=e=>{ if(e.key==="Enter") $("#q").blur(); };
+$("#q-x").onclick=()=>{ $("#q").value=""; $("#q").oninput(); };
 $("#tb-ord").onclick=()=>{ tab="ord"; render(); window.scrollTo(0,0); poll(); };
 start();
 </script>
