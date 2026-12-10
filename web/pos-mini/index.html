@@ -1658,7 +1658,12 @@ function staffSheet(u){
 const WTA="/api/v1/webpos/print-pairing";
 const PRN={devs:null, watchAt:0};
 const WT_ERR={PRINTER_UNREACHABLE:"WT32 không liên lạc được máy in: kiểm tra dây LAN, nguồn máy in, IP máy in.",PRINTER_TIMEOUT:"Máy in không nhận hết dữ liệu (hết giấy / kẹt giấy?).",
- DOWNLOAD_FAILED:"WT32 tải bill bị lỗi (Wi-Fi yếu?).",TOO_LARGE:"Bill quá dài.",NO_PRINTER_CONFIG:"WT32 chưa nhận IP máy in.",NO_RESULT:"WT32 không báo kết quả (mất điện / mất mạng?).",OTHER:"WT32 báo lỗi."};
+ DOWNLOAD_FAILED:"WT32 tải bill bị lỗi (Wi-Fi yếu?).",TOO_LARGE:"Bill quá dài.",NO_PRINTER_CONFIG:"WT32 chưa nhận IP máy in.",NO_RESULT:"WT32 không báo kết quả (mất điện / mất mạng?).",OTHER:"WT32 báo lỗi.",
+ PRINTER_NOT_FOUND:"WT32 chưa tìm thấy máy in trên dây LAN: kiểm tra dây, bật máy in rồi chờ 10 giây."};
+/* THIP_PRINT_WT32_V11: lỗi bo tự báo (heartbeat lastError) */
+const WT_LE={PRINTER_NOT_FOUND:"Bo chưa thấy máy in trên dây LAN — kiểm tra dây, bật máy in rồi chờ 10 giây.",LAN_SUBNET_CONFLICT:"Dải IP máy in trùng Wi-Fi quán.",
+ PRINTER_PORT_CLOSED:"Máy in không mở cổng 9100 — máy in này có in qua cổng LAN được không?",ETH_NO_LINK:"Dây LAN chưa cắm hoặc máy in đang tắt."};
+const wtLE=e=>!e? "" : e.startsWith("OTA_FAILED")? `Cập nhật firmware lỗi (${e.slice(11)||"?"}), bo vẫn chạy bản cũ.` : (WT_LE[e]||e);
 async function prnLoad(watch){
  try{ PRN.devs=(await api(`${WTA}/devices?branch_id=${B()}${watch?"&watch=1":""}`)).data.devices; }catch(e){ PRN.devs=PRN.devs||[]; }
  return PRN.devs;
@@ -1695,24 +1700,42 @@ async function wtPrint(sid, reprint, url){
 }
 function wtAgo(ms){ if(!ms) return "chưa"; const s=Math.max(0,Math.round((Date.now()-ms)/1000)); return s<60? `${s} giây trước` : s<3600? `${Math.round(s/60)} phút trước` : new Date(ms).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"}); }
 const OKC="color:var(--ok)", BADC="color:var(--bad)", WRN="color:var(--warn)";
+function wtLink(d){ return d.printerLink==="ETH"&&!d.printerIp? (d.autoSupported!==false?"ETH_AUTO":"ETH") : (d.printerLink||"ETH_AUTO"); }
 function wtCard(d){
- const pr=!d.printerIp? `<span style="${WRN}">chưa nhập IP máy in</span>` : !d.cfgSynced? `<span style="${WRN}">⏳ đang gửi cấu hình xuống bo…</span>`
-  : d.printerReachable===true? `<span style="${OKC}">✅ liên lạc được</span>` : d.printerReachable===false? `<span style="${BADC}">❌ không liên lạc được</span>` : "…";
+ const lk=wtLink(d), auto=lk==="ETH_AUTO", old=d.autoSupported===false;
+ const reach=d.printerReachable===true? `<span style="${OKC}">✅ liên lạc được</span>` : d.printerReachable===false? `<span style="${BADC}">❌ không liên lạc được</span>` : "…";
+ const pr= auto&&old&&d.printerLink==="ETH_AUTO"? `<span style="${WRN}">bo bản ${esc(d.firmware||"cũ")} chưa tự nhận được máy in — cập nhật firmware 1.1</span>`
+  : !(auto? d.printerLink==="ETH_AUTO" : d.printerIp)? `<span style="${WRN}">${auto?"chưa lưu cấu hình":"chưa nhập IP máy in"}</span>`
+  : !d.cfgSynced? `<span style="${WRN}">⏳ đang gửi cấu hình xuống bo…</span>`
+  : auto? (d.detectedIp? `đã nhận <b>${esc(d.detectedIp)}</b> · ${reach}` : `<span style="${WRN}">⏳ đang tìm máy in trên dây LAN…</span>`) : reach;
+ /* chẩn đoán: bo ở Wi-Fi nào, IP gì, lỗi gì (bo 1.1 gửi lên) */
+ const diag=[d.ssid?`Wi-Fi “${esc(d.ssid)}”`:"", d.staIp?`IP bo ${esc(d.staIp)}`:"", d.ethIp&&lk!=="WIFI"?`IP bo phía LAN ${esc(d.ethIp)}`:""].filter(Boolean).join(" · ");
+ const le=wtLE(d.lastError);
+ const hint= old&&lk==="ETH"&&d.printerReachable===false? `<div class="sub" style="${WRN}">⚠ Nếu Wi-Fi quán cũng dải ${esc((d.printerIp||"192.168.1.x").split(".").slice(0,3).join("."))}.x thì bo bản 1.0 không in qua dây được: cắm máy in vào modem và chọn “Wi-Fi quán”, hoặc nạp firmware 1.1 (tự nhận, hết lỗi này).</div>` : "";
+ const ota= d.otaPending? `<div class="sub" style="${WRN}">⏳ Đang cập nhật lên ${esc(d.otaPending)} — bo tự tải và khởi động lại, khoảng 1–2 phút. Đừng rút điện.</div>`
+  : d.fwUpdate? (old? `<div class="sub">Có bản ${esc(d.fwLatest)}: bo bản 1.0 cần nạp bằng dây một lần, sau đó cập nhật từ xa được.</div>`
+   : `<button class="ghost wt-ota" style="width:100%;margin-top:8px">⬆️ Cập nhật firmware ${esc(d.fwLatest)}</button>`) : "";
  const pb=d.probe? {PENDING:`<span style="${WRN}">⏳ Đang chờ WT32 phản hồi…</span>`,ACKNOWLEDGED:`<span style="${OKC}">✅ WT32 đã phản hồi</span>`,EXPIRED:`<span style="${BADC}">❌ WT32 không phản hồi trong 2 phút</span>`}[d.probe.state] : "";
  const lj=d.lastJob? `${d.lastJob.kind==="TEST"?"In thử":"Bill"} ${wtAgo(d.lastJob.created_at)}: `+({DONE:`<span style="${OKC}">đã in ✓</span>`,FAILED:`<span style="${BADC}">lỗi – ${esc(WT_ERR[d.lastJob.error]||d.lastJob.error||"")}</span>`,
   EXPIRED:`<span style="${BADC}">bo không nhận lệnh</span>`,CANCELLED:"đã hủy",QUEUED:"đang chờ bo…",SENT:"bo đang in…"}[d.lastJob.status]||d.lastJob.status) : "";
  return `<div class="card" data-dev="${esc(d.deviceId)}">
   <div class="row"><b class="grow">🖨 ${esc(d.name)}</b><b style="${d.online?OKC:BADC}">● ${d.online?"Đã kết nối":"Mất kết nối"}</b></div>
   <div class="sub">Bo ${esc(d.deviceId)} · ${esc(d.firmware||"")}${d.rssi!=null?` · Wi-Fi ${d.rssi} dBm`:""} · báo lần cuối ${wtAgo(d.lastSeen)}</div>
-  <div class="sub">${d.printerLink==="WIFI"?"Kết nối máy in: Wi-Fi quán":`Dây LAN: ${d.ethLink===true?`<span style="${OKC}">✅ có tín hiệu</span>`:d.ethLink===false?`<span style="${BADC}">❌ chưa cắm / không có tín hiệu</span>`:"…"}`} · Máy in: ${pr}</div>
+  <div class="sub">${lk==="WIFI"?"Kết nối máy in: Wi-Fi quán":`Dây LAN: ${d.ethLink===true?`<span style="${OKC}">✅ có tín hiệu</span>`:d.ethLink===false?`<span style="${BADC}">❌ chưa cắm / không có tín hiệu</span>`:"…"}`} · Máy in: ${pr}</div>
+  ${diag?`<div class="sub">${diag}</div>`:""}${le?`<div class="sub" style="${BADC}">⚠ ${esc(le)}</div>`:""}${hint}
   ${pb?`<div class="sub">Kiểm tra kết nối: ${pb}</div>`:""}${lj?`<div class="sub">${lj}</div>`:""}
-  <label class="f">Máy in nối với bo bằng</label><select class="wt-link"><option value="ETH" ${d.printerLink!=="WIFI"?"selected":""}>Dây LAN cắm thẳng vào bo</option><option value="WIFI" ${d.printerLink==="WIFI"?"selected":""}>Wi-Fi quán (máy in có Wi-Fi, IP cố định)</option></select>
-  <div class="row" style="gap:8px;margin-top:6px"><div class="grow"><label class="f">IP máy in</label><input class="wt-ip" inputmode="decimal" placeholder="VD 192.168.1.87" value="${esc(d.printerIp||"")}"></div>
+  <label class="f">Máy in nối với bo bằng</label><select class="wt-link">
+   <option value="ETH_AUTO" ${lk==="ETH_AUTO"?"selected":""}>Dây LAN vào bo — tự nhận</option>
+   <option value="ETH" ${lk==="ETH"?"selected":""}>Dây LAN vào bo — nhập IP</option>
+   <option value="WIFI" ${lk==="WIFI"?"selected":""}>Wi-Fi quán / cắm modem</option></select>
+  <div class="sub wt-autonote" style="${auto?"":"display:none"}">Bo tự tìm máy in trên dây LAN, không cần nhập IP${old?` <b style="${WRN}">(cần firmware 1.1 trở lên)</b>`:""}.</div>
+  <div class="row wt-ipbox" style="gap:8px;margin-top:6px;${auto?"display:none":""}"><div class="grow"><label class="f">IP máy in</label><input class="wt-ip" inputmode="decimal" placeholder="VD 192.168.1.87" value="${esc(d.printerIp||"")}"></div>
    <div style="width:90px"><label class="f">Cổng</label><input class="wt-port" inputmode="numeric" value="${esc(d.printerPort||9100)}"></div></div>
-  <div class="wt-lipbox" style="${d.printerLink==="WIFI"?"display:none":""}"><label class="f">IP của bo phía máy in (để trống = tự đặt)</label><input class="wt-lip" inputmode="decimal" placeholder="tự đặt số cuối .250" value="${esc(d.localIp||"")}"></div>
+  <div class="wt-lipbox" style="${lk==="ETH"?"":"display:none"}"><label class="f">IP của bo phía máy in (để trống = tự đặt)</label><input class="wt-lip" inputmode="decimal" placeholder="tự đặt số cuối .250" value="${esc(d.localIp||"")}"></div>
   <label class="chk"><input type="checkbox" class="wt-bill" ${d.useForBill?"checked":""}> Dùng máy này để in bill</label>
   <button class="big wt-save" style="width:100%">Lưu cấu hình máy in</button>
   <div class="row" style="gap:8px;margin-top:8px"><button class="ghost grow wt-probe">📶 Kiểm tra kết nối</button><button class="ghost grow wt-test">🧾 In thử</button></div>
+  ${ota}
   <button class="ghost wt-del" style="width:100%;margin-top:8px;${BADC};border-color:var(--bad)">Gỡ bo này khỏi quán</button></div>`;
 }
 async function renderPrinter(seg){
@@ -1720,16 +1743,17 @@ async function renderPrinter(seg){
  $("#main").innerHTML=seg+`<div class="card"><b>🖨 Máy in qua bo WT32</b><div class="sub">Bo WT32 vào Wi-Fi quán, nhận bill từ thip.vn rồi đưa vào máy in (qua dây LAN, hoặc qua Wi-Fi nếu máy in có Wi-Fi). Có máy in đang kết nối thì nút In bill in thẳng ra máy, lỗi thì tự đưa về in bằng trình duyệt như cũ.</div>
    <div style="height:8px"></div><button class="big" id="wt-add" style="width:100%">＋ Thêm WT32</button></div>
   ${devs.length? devs.map(wtCard).join("") : `<div class="card muted">Chưa có bo WT32 nào. Bấm “Thêm WT32” để lấy mã ghép.</div>`}
-  <div class="card sub">IP máy in: tắt máy in, giữ nút FEED rồi bật lại để in phiếu cấu hình, xem dòng IP Address / Subnet Mask / Port. Máy in có dây LAN: cắm thẳng từ WT32 sang máy in. Máy in Wi-Fi: cho máy in vào Wi-Fi quán và đặt IP cố định (trên máy in hoặc giữ chỗ trong modem), chọn “Wi-Fi quán”.</div>`;
+  <div class="card sub">Máy in có dây LAN: cắm thẳng từ WT32 sang máy in, chọn “tự nhận máy in” (bo bản 1.1 trở lên) là xong, không cần IP. Cần xem IP máy in: tắt máy in, giữ nút FEED rồi bật lại để in phiếu cấu hình, xem dòng IP Address / Subnet Mask / Port. Máy in Wi-Fi: cho máy in vào Wi-Fi quán và đặt IP cố định (trên máy in hoặc giữ chỗ trong modem), chọn “Wi-Fi quán”.</div>`;
  $("#wt-add").onclick=wtAddSheet;
  $$("[data-dev]").forEach(el=>{
   const id=el.dataset.dev, q=s=>el.querySelector(s);
   el.addEventListener("input",()=>{ el.dataset.dirty="1"; }); el.addEventListener("change",()=>{ el.dataset.dirty="1"; });
-  q(".wt-link").onchange=()=>{ q(".wt-lipbox").style.display=q(".wt-link").value==="WIFI"?"none":""; };
+  q(".wt-link").onchange=()=>{ const v=q(".wt-link").value; q(".wt-lipbox").style.display=v==="ETH"?"":"none"; q(".wt-ipbox").style.display=v==="ETH_AUTO"?"none":""; q(".wt-autonote").style.display=v==="ETH_AUTO"?"":"none"; };
+  const ob=q(".wt-ota"); if(ob) ob.onclick=async()=>{ if(!confirm("Cập nhật firmware cho bo này? Bo tự tải bản mới và khởi động lại (1–2 phút), trong lúc đó chưa in qua bo được.")) return;
+   try{ await post(`${WTA}/devices/${id}/ota`,{branch_id:B()}); toast("Đã gửi lệnh cập nhật"); showAdmin(); }catch(e){ toast(e.message,1); } };
   q(".wt-save").onclick=async()=>{
-   const ip=q(".wt-ip").value.trim(); if(!ip) return toast("Nhập IP máy in",1);
-   const lk=q(".wt-link").value;
-   try{ await api(`${WTA}/devices/${id}`,{method:"PATCH",body:{branch_id:B(),printer_link:lk,printer_ip:ip,printer_port:Number(q(".wt-port").value)||9100,local_ip:lk==="ETH"?(q(".wt-lip").value.trim()||null):null,use_for_bill:q(".wt-bill").checked}});
+   const lk=q(".wt-link").value, ip=q(".wt-ip").value.trim(); if(lk!=="ETH_AUTO" && !ip) return toast("Nhập IP máy in",1);
+   try{ await api(`${WTA}/devices/${id}`,{method:"PATCH",body:{branch_id:B(),printer_link:lk,printer_ip:lk==="ETH_AUTO"?null:ip,printer_port:Number(q(".wt-port").value)||9100,local_ip:lk==="ETH"?(q(".wt-lip").value.trim()||null):null,use_for_bill:q(".wt-bill").checked}});
     haptic("ok"); toast("Đã lưu, bo sẽ nhận cấu hình trong vài giây"); showAdmin(); }catch(e){ toast(e.message,1); } };
   q(".wt-probe").onclick=async()=>{ try{ await post(`${WTA}/devices/${id}/probes`,{branch_id:B()}); toast("Đã gửi, chờ WT32 phản hồi…"); showAdmin(); }catch(e){ toast(e.message,1); } };
   q(".wt-test").onclick=async()=>{

@@ -4,8 +4,12 @@ Hợp đồng chung với firmware: patches/ocminh/wt32/DAC-TA-WT32-POS.md (mụ
 - API cho bo (Bearer token, chỉ lưu SHA-256): /enroll, /heartbeat, /jobs/{id}, /jobs/{id}/result
 - API cho POS (cookie phiên POS): mã ghép, danh sách bo, cấu hình máy in, kiểm tra kết nối, in thử, in bill, gỡ bo
 Máy chủ dựng sẵn byte ESC/POS (pos_print_render), bo chỉ chuyển nguyên khối sang cổng 9100.
+
+THIP_PRINT_WT32_V11 (đặc tả mục 2.6, 10/12): link ETH_AUTO (bo tự nhận máy in cắm dây, chỉ giao cho firmware >= 1.1),
+heartbeat nhận printerIp/ethIp/staIp/ssid/lastError để chẩn đoán, cập nhật firmware từ xa (ota + GET /firmware/{file}).
 """
 import hashlib
+import os
 import re
 import secrets
 import threading
@@ -37,7 +41,59 @@ DEV_RE = re.compile(r"^[0-9a-f]{12}$")
 CODE_RE = re.compile(r"^[0-9A-F]{12}$")
 TOK_RE = re.compile(r"^[0-9a-f]{64}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-ERRORS = {"PRINTER_UNREACHABLE", "PRINTER_TIMEOUT", "DOWNLOAD_FAILED", "TOO_LARGE", "NO_PRINTER_CONFIG", "OTHER"}
+ERRORS = {"PRINTER_UNREACHABLE", "PRINTER_TIMEOUT", "DOWNLOAD_FAILED", "TOO_LARGE", "NO_PRINTER_CONFIG", "PRINTER_NOT_FOUND", "OTHER"}
+LINKS = ("ETH_AUTO", "ETH", "WIFI")
+AUTO_MIN_FW = (1, 1)
+FW_DIR = os.environ.get("THIP_WT32_FW_DIR", "/opt/thip/data/wt32-fw")
+FW_RE = re.compile(r"^wt32-pos-(\d+)\.(\d+)(?:\.(\d+))?\.bin$")
+LASTERR_RE = re.compile(r"^[A-Za-z0-9_:.\- ]{0,80}$")
+
+
+def _fwv(fw):
+    """'wt32-pos-1.1' -> (1, 1, 0); không đọc được -> (0, 0, 0)."""
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", str(fw or ""))
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)) if m else (0, 0, 0)
+
+
+def _auto_ok(fw):
+    return _fwv(fw)[:2] >= AUTO_MIN_FW
+
+
+_fw_cache = {}
+
+
+def _fw_list():
+    """Các file firmware Codex giao trong FW_DIR: [{version, file, size, sha256}] mới nhất trước. sha256 lưu đệm theo mtime."""
+    out = []
+    try:
+        names = os.listdir(FW_DIR)
+    except OSError:
+        return out
+    for n in names:
+        m = FW_RE.match(n)
+        if not m:
+            continue
+        p = os.path.join(FW_DIR, n)
+        st = os.stat(p)
+        key = (p, st.st_mtime, st.st_size)
+        if key not in _fw_cache:
+            with open(p, "rb") as f:
+                _fw_cache[key] = hashlib.sha256(f.read()).hexdigest()
+        out.append({"version": n[:-4], "file": n, "size": st.st_size, "sha256": _fw_cache[key],
+                    "_v": (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))})
+    out.sort(key=lambda x: x["_v"], reverse=True)
+    return out
+
+
+def _ip_or_none(v):
+    try:
+        return str(IPv4Address(str(v).strip())) if v else None
+    except Exception:
+        return None
+
+
+def _configured(d):
+    return d["printer_link"] == "ETH_AUTO" or bool(d["printer_ip"])
 
 
 def _h(s):
@@ -163,13 +219,24 @@ async def dev_heartbeat(request: Request):
             return _j(401, {"detail": "Token không hợp lệ hoặc bo đã bị gỡ"})
         eth = b.get("ethLink", b.get("printerLink"))
         reach = b.get("printerReachable")
+        fw = str(b["firmware"])[:40] if b.get("firmware") else d["firmware"]
+        le = b.get("lastError")
+        le = str(le)[:80] if isinstance(le, str) and LASTERR_RE.match(str(le)[:80]) else None
+        ssid = b.get("ssid")
         conn.execute(text("""
             UPDATE pos_wt32_devices SET last_seen=now(), firmware=COALESCE(:f, firmware), eth_link=:e, printer_reachable=:r,
-              dev_cfg_ver=:cv, rssi=:rs, free_heap=:fh, uptime=:up WHERE id=:id"""),
+              dev_cfg_ver=:cv, rssi=:rs, free_heap=:fh, uptime=:up,
+              dev_printer_ip=:pi, eth_ip=:ei, sta_ip=:si, ssid=:ss, last_error=:le,
+              ota_version=CASE WHEN ota_version IS NOT NULL AND ota_version=:f THEN NULL ELSE ota_version END
+            WHERE id=:id"""),
                      {"f": (str(b["firmware"])[:40] if b.get("firmware") else None),
                       "e": eth if isinstance(eth, bool) else None, "r": reach if isinstance(reach, bool) else None,
                       "cv": _int(b.get("cfgVer"), 0, 2**31 - 1), "rs": _int(b.get("rssi"), -150, 0),
-                      "fh": _int(b.get("freeHeap"), 0, 2**31 - 1), "up": _int(b.get("uptime"), 0, 2**62), "id": d["id"]})
+                      "fh": _int(b.get("freeHeap"), 0, 2**31 - 1), "up": _int(b.get("uptime"), 0, 2**62),
+                      "pi": _ip_or_none(b.get("printerIp")), "ei": _ip_or_none(b.get("ethIp")), "si": _ip_or_none(b.get("staIp")),
+                      "ss": (re.sub(r"[\x00-\x1f]", "", ssid)[:64] if isinstance(ssid, str) else None), "le": le, "id": d["id"]})
+        if d["ota_version"] and d["ota_version"] == fw:
+            d["ota_version"] = None
         ack = str(b.get("probeAck") or "")
         if UUID_RE.match(ack):
             conn.execute(text(f"""UPDATE pos_wt32_probes SET acked_at=now() WHERE id=CAST(:p AS uuid) AND device_id=:d
@@ -181,10 +248,41 @@ async def dev_heartbeat(request: Request):
             ORDER BY created_at LIMIT 1"""), {"d": d["device_id"]}).scalar()
         watch = d["watch_until"] is not None and d["watch_until"] > conn.execute(text("SELECT now()")).scalar()
         printer = None
-        if d["printer_ip"] and _int(b.get("cfgVer"), 0, 2**31 - 1) != d["cfg_ver"]:
-            printer = {"cfgVer": d["cfg_ver"], "link": d["printer_link"], "ip": d["printer_ip"], "port": d["printer_port"],
-                       "localIp": d["local_ip"], "mask": d["mask"]}
-    return _j(200, {"probeId": probe or "", "jobId": job or "", "next": 1 if (probe or job or watch) else 3, "printer": printer})
+        # ETH_AUTO chỉ giao cho firmware >= 1.1; bo cũ giữ cấu hình đang có (POS báo cần cập nhật firmware)
+        if _configured(d) and _int(b.get("cfgVer"), 0, 2**31 - 1) != d["cfg_ver"]:
+            if d["printer_link"] == "ETH_AUTO":
+                if _auto_ok(fw):
+                    printer = {"cfgVer": d["cfg_ver"], "link": "ETH_AUTO", "ip": None, "port": d["printer_port"], "localIp": None, "mask": None}
+            else:
+                printer = {"cfgVer": d["cfg_ver"], "link": d["printer_link"], "ip": d["printer_ip"], "port": d["printer_port"],
+                           "localIp": d["local_ip"], "mask": d["mask"]}
+        ota = None
+        busy = job or conn.execute(text("SELECT 1 FROM pos_wt32_jobs WHERE device_id=:d AND status='SENT'"), {"d": d["device_id"]}).scalar()
+        if d["ota_version"] and not busy:
+            f = next((x for x in _fw_list() if x["version"] == d["ota_version"]), None)
+            if f:
+                ota = {"version": f["version"], "url": f"{A}/firmware/{f['file']}", "sha256": f["sha256"], "size": f["size"]}
+    res = {"probeId": probe or "", "jobId": job or "", "next": 1 if (probe or job or watch) else 3, "printer": printer}
+    if ota:   # chỉ có khóa `ota` khi có lệnh cập nhật -> phản hồi cho bo 1.0 giữ y như cũ
+        res["ota"] = ota
+    return _j(200, res)
+
+
+@router.get(A + "/firmware/{fname}")
+def dev_firmware(fname: str, request: Request):
+    """Bo tải firmware khi heartbeat có `ota` (Bearer). Chỉ phục vụ file wt32-pos-X.Y[.Z].bin trong FW_DIR."""
+    if not FW_RE.match(fname):
+        return _j(404, {"detail": "Không có firmware"})
+    with engine.begin() as conn:
+        d = _device_auth(conn, request)
+    if not d:
+        return _j(401, {"detail": "Token không hợp lệ"})
+    p = os.path.join(FW_DIR, fname)
+    if not os.path.isfile(p):
+        return _j(404, {"detail": "Không có firmware"})
+    with open(p, "rb") as f:
+        data = f.read()
+    return Response(content=data, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
 
 @router.get(A + "/jobs/{job_id}")
@@ -275,6 +373,8 @@ def pos_code(payload: BranchOnly, request: Request, response: Response):
 
 
 def _dev_out(conn, d):
+    fl = _fw_list()
+    fw_latest = fl[0]["version"] if fl else None
     probe = conn.execute(text(f"""SELECT id::text, acked_at, created_at > now() - interval '{PROBE_TTL_S} seconds' AS alive
         FROM pos_wt32_probes WHERE device_id=:d ORDER BY created_at DESC LIMIT 1"""), {"d": d["device_id"]}).mappings().first()
     pst = None
@@ -285,9 +385,14 @@ def _dev_out(conn, d):
     return {"deviceId": d["device_id"], "name": d["name"], "firmware": d["firmware"], "lastSeen": _ms(d["last_seen"]),
             "online": _online(conn, d), "ethLink": d["eth_link"], "printerReachable": d["printer_reachable"],
             "printerLink": d["printer_link"], "printerIp": d["printer_ip"], "printerPort": d["printer_port"], "localIp": d["local_ip"], "mask": d["mask"],
-            "cfgVer": d["cfg_ver"], "cfgSynced": d["printer_ip"] is not None and d["dev_cfg_ver"] == d["cfg_ver"],
+            "cfgVer": d["cfg_ver"], "cfgSynced": _configured(d) and d["dev_cfg_ver"] == d["cfg_ver"],
             "useForBill": d["use_for_bill"], "rssi": d["rssi"], "probe": pst,
-            "lastJob": ({**dict(last), "created_at": _ms(last["created_at"])} if last else None)}
+            "lastJob": ({**dict(last), "created_at": _ms(last["created_at"])} if last else None),
+            # V1.1: chẩn đoán + tự nhận + cập nhật firmware
+            "autoSupported": _auto_ok(d["firmware"]), "detectedIp": d["dev_printer_ip"], "ethIp": d["eth_ip"],
+            "staIp": d["sta_ip"], "ssid": d["ssid"], "lastError": d["last_error"],
+            "otaPending": d["ota_version"], "fwLatest": fw_latest,
+            "fwUpdate": bool(fw_latest and _fwv(fw_latest) > _fwv(d["firmware"]))}
 
 
 @router.get(A + "/devices")
@@ -329,6 +434,16 @@ def pos_dev_cfg(device_id: str, payload: DevCfg, request: Request):
         user = _mgr(conn, request, payload.branch_id)
         d = _dev_of_branch(conn, device_id, payload.branch_id, lock=True)
         name = re.sub(r"\s+", " ", payload.name or d["name"]).strip()[:60] or "Máy in quầy"
+        link = (payload.printer_link or "ETH").upper()
+        if link not in LINKS:
+            raise ValueError("Kiểu kết nối máy in phải là ETH_AUTO (dây LAN, tự nhận), ETH (dây LAN, nhập IP) hoặc WIFI.")
+        if link == "ETH_AUTO":
+            if not (1 <= payload.printer_port <= 65535):
+                raise ValueError("Cổng không hợp lệ (thường là 9100).")
+            conn.execute(text("""UPDATE pos_wt32_devices SET name=:n, printer_link='ETH_AUTO', printer_ip=NULL, printer_port=:pt,
+                local_ip=NULL, use_for_bill=:u, cfg_ver=cfg_ver+1 WHERE id=:id"""),
+                         {"n": name, "pt": payload.printer_port, "u": payload.use_for_bill, "id": d["id"]})
+            return _dev_out(conn, _dev_of_branch(conn, device_id, payload.branch_id))
         pip = _ipv4(payload.printer_ip, "IP máy in")
         try:
             net = IPv4Network(f"{pip}/{payload.mask}", strict=False)
@@ -340,9 +455,6 @@ def pos_dev_cfg(device_id: str, payload: DevCfg, request: Request):
             raise ValueError("IP máy in không dùng được trong dải này.")
         if not (1 <= payload.printer_port <= 65535):
             raise ValueError("Cổng không hợp lệ (thường là 9100).")
-        link = (payload.printer_link or "ETH").upper()
-        if link not in ("ETH", "WIFI"):
-            raise ValueError("Kiểu kết nối máy in phải là ETH (dây LAN) hoặc WIFI.")
         lip = None
         if link == "ETH":
             if payload.local_ip:
@@ -407,14 +519,38 @@ def pos_test_print(device_id: str, payload: BranchOnly, request: Request, respon
     def work(conn):
         user = _mgr(conn, request, payload.branch_id)
         d = _dev_of_branch(conn, device_id, payload.branch_id, lock=True)
-        if not d["printer_ip"]:
-            raise ValueError("Nhập IP máy in trước rồi mới in thử.")
+        if not _configured(d):
+            raise ValueError("Chọn cách nối máy in rồi bấm Lưu trước khi in thử.")
         if not _online(conn, d):
             raise HTTPException(409, "Bo WT32 đang mất kết nối với thip.vn.")
         st = _store_of_branch(conn, payload.branch_id)
-        data = R.escpos(R.test_image(device_id, d["printer_ip"], d["printer_port"], st["name"] if st else ""))
+        shown = d["printer_ip"] or d["dev_printer_ip"] or "tự nhận"
+        data = R.escpos(R.test_image(device_id, shown, d["printer_port"], st["name"] if st else ""))
         response.status_code = 202
         return {"jobId": _queue(conn, d, "TEST", data, user["user_id"])}
+    return _run(work)
+
+
+@router.post(A + "/devices/{device_id}/ota")
+def pos_ota(device_id: str, payload: BranchOnly, request: Request):
+    """Quản lý bấm 'Cập nhật firmware': lần heartbeat tới (không có lệnh in) bo nhận `ota` bản mới nhất trong FW_DIR."""
+    _client_guard(request)
+
+    def work(conn):
+        user = _mgr(conn, request, payload.branch_id)
+        d = _dev_of_branch(conn, device_id, payload.branch_id, lock=True)
+        fl = _fw_list()
+        if not fl:
+            raise ValueError("Chưa có bản firmware mới trên máy chủ.")
+        if _fwv(fl[0]["version"]) <= _fwv(d["firmware"]):
+            raise ValueError(f"Bo đang chạy bản mới nhất ({d['firmware']}).")
+        if _fwv(d["firmware"])[:2] < AUTO_MIN_FW:
+            raise ValueError("Bo đang chạy bản 1.0 chưa có cập nhật từ xa — lần này cần nạp bằng dây (cổng COM).")
+        if not _online(conn, d):
+            raise HTTPException(409, "Bo WT32 đang mất kết nối với thip.vn.")
+        conn.execute(text("""UPDATE pos_wt32_devices SET ota_version=:v, ota_requested_at=now(), ota_requested_by=:u,
+            watch_until=now()+interval '60 seconds' WHERE id=:i"""), {"v": fl[0]["version"], "u": user["user_id"], "i": d["id"]})
+        return {"deviceId": device_id, "otaPending": fl[0]["version"]}
     return _run(work)
 
 
@@ -452,7 +588,8 @@ def pos_print(payload: PrintReq, request: Request, response: Response):
     def work(conn):
         user = _view(conn, request, payload.branch_id)
         d = conn.execute(text("""SELECT * FROM pos_wt32_devices WHERE branch_id=:b AND revoked_at IS NULL AND use_for_bill
-            AND printer_ip IS NOT NULL ORDER BY last_seen DESC NULLS LAST LIMIT 1 FOR UPDATE"""), {"b": payload.branch_id}).mappings().first()
+            AND (printer_ip IS NOT NULL OR printer_link='ETH_AUTO') ORDER BY last_seen DESC NULLS LAST LIMIT 1 FOR UPDATE"""),
+            {"b": payload.branch_id}).mappings().first()
         if not d:
             raise HTTPException(409, "Quán chưa có máy in WT32.")
         d = dict(d)
