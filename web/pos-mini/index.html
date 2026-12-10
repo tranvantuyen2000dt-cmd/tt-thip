@@ -805,7 +805,11 @@ async function showKitchen(quiet){
  const fresh=KS.seen? rows.filter(r=>!KS.seen.has(r.order_item_id) && r.status==="confirmed").length : 0;
  KS.seen=ids; if(fresh){ kBeep(); toast(`🔔 Có ${fresh} món mới`); }
  const NEXT={confirmed:["preparing","Bắt đầu làm"], preparing:["ready","Xong"], ready:["served","Đã ra món"]};
- const ORD=["confirmed","preparing","ready"], maxAge=l=>Math.max(...l.map(r=>r.age_minutes));
+ const ORD=["confirmed","preparing","ready"];
+ /* POS13e: xếp theo GIỜ GỬI chính xác (không theo phút làm tròn / trạng thái) -> khách vào trước lên đầu, bấm nút không nhảy chỗ */
+ const t0=r=>Date.parse(r.created_at)||0, byT0=(a,b)=>(t0(a)-t0(b))||(a.order_item_id-b.order_item_id);
+ rows.sort(byT0); /* rows đã theo giờ gửi -> l[0] là món gửi sớm nhất của nhóm */
+ const byFirst=(a,b)=>byT0(a[0],b[0]);
  const isLate=r=>r.age_minutes>=15&&r.status!=="ready";
  const cnt=s=>rows.filter(r=>r.status===s).length;
  const mode=localStorage.getItem("pm_kmode")||"table";
@@ -834,10 +838,9 @@ async function showKitchen(quiet){
   // THIP_MINI_KITCHEN_V1: theo món - món chờ lâu nhất trước; cùng món + cùng yêu cầu thì cộng; yêu cầu khác thì tách thẻ riêng
   const fam={}; rows.forEach(r=>{ const k=r.product_name+"|"+(r.variant_name||""); (fam[k]=fam[k]||[]).push(r); });
   const nk=r=>(r.note||"").trim().toLowerCase().replace(/\s+/g," ");
-  Object.values(fam).sort((a,b)=>maxAge(b)-maxAge(a)).forEach(list=>{
+  Object.values(fam).sort(byFirst).forEach(list=>{
    const sub={}; list.forEach(r=>{ (sub[nk(r)]=sub[nk(r)]||[]).push(r); });
-   Object.entries(sub).sort((a,b)=>(a[0]===""?-1:b[0]===""?1:maxAge(b[1])-maxAge(a[1]))).forEach(([n,g])=>{
-    g.sort((a,b)=>b.age_minutes-a.age_minutes);
+   Object.entries(sub).sort((a,b)=>(a[0]===""?-1:b[0]===""?1:byFirst(a[1],b[1]))).forEach(([n,g])=>{
     const tot=g.reduce((s,r)=>s+Number(r.quantity),0), lo=ORD.find(s=>g.some(r=>r.status===s));
     const todo=g.filter(r=>r.status===lo), tq=todo.reduce((s,r)=>s+Number(r.quantity),0);
     body+=`<div class="card kcard${g.some(isLate)?" late":""}"><div class="kt"><span class="kdish">${fq(tot)} × ${dname(g[0])}</span></div>
@@ -849,16 +852,18 @@ async function showKitchen(quiet){
   });
  } else {
   const byT={}; rows.forEach(r=>{ const k=r.table_name||"Mang về"; (byT[k]=byT[k]||[]).push(r); });
-  body=Object.entries(byT).sort((a,b)=>maxAge(b[1])-maxAge(a[1])).map(([t,list])=>`<div class="card kcard${list.some(isLate)?" late":""}"><div class="kt">${esc(t)}</div>
+  body=Object.entries(byT).sort((a,b)=>byFirst(a[1],b[1])).map(([t,list])=>`<div class="card kcard${list.some(isLate)?" late":""}"><div class="kt">${esc(t)}</div>
    ${list.map(r=>`<div class="kq"><div class="grow"><div class="kn"><span class="kdish">${fq(r.quantity)} × ${dname(r)}</span></div>
     ${r.note?`<div class="knote">⚠ ${esc(r.note)}</div>`:""}<div class="sub">${ageSt(r)}</div></div>${btn(r)}</div>`).join("")}</div>`).join("");
  }
  const vcards=voids.map(v=>`<div class="card kvoid"><div class="row"><div class="grow"><div class="kt">❌ ĐÃ HỦY · ${esc(v.table_name||v.detail.table||"")}</div>
    <div class="kn"><span class="kdish">${fq(v.detail.quantity)} × ${esc(v.detail.name)}</span></div><div class="sub">${hm(v.created_at)} · ${esc(v.reason||"")} · ${esc(v.user_name||"")}</div></div>
    <button class="kbtn" data-kv="${v.id}">Đã biết</button></div></div>`).join("");
+ const sy=window.scrollY; /* POS13e: vẽ lại không nhảy vị trí cuộn */
  $("#main").innerHTML=bar+vcards+(rows.length||mode==="served"? body
   : `<div class="card muted" style="text-align:center;padding:28px 12px;font-size:16px">✅ Hết món chờ.<div class="sub" style="margin-top:6px">Món chỉ hiện ở đây khi được gán "làm ở bếp" (Quản lý → Món) và đã bấm Gửi bếp.</div></div>`)+out;
- $$("[data-km]").forEach(b=>b.onclick=()=>{ localStorage.setItem("pm_kmode",b.dataset.km); showKitchen(true); });
+ if(quiet && sy) window.scrollTo(0, sy);
+ $$("[data-km]").forEach(b=>b.onclick=()=>{ localStorage.setItem("pm_kmode",b.dataset.km); window.scrollTo(0,0); showKitchen(true); });
  $$("[data-kv]").forEach(b=>b.onclick=()=>{ kvSeen.add(Number(b.dataset.kv)); localStorage.setItem("pm_kvseen",JSON.stringify([...kvSeen].slice(-200))); showKitchen(true); });
  $$("[data-kg]").forEach(b=>b.onclick=async()=>{ b.classList.add("loading");
   try{ for(const id of b.dataset.kg.split(",")) for(const to of b.dataset.to.split(",")) await post(`/api/v1/webpos/items/${id}/status`,{target_status:to}); haptic(); }catch(e){ toast(e.message,1); }
