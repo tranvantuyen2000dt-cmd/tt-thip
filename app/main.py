@@ -23,6 +23,8 @@ from app.pos_mini_ext import router as pos_mini_ext_router
 app.include_router(pos_mini_ext_router)
 from app.pos_admin import router as pos_admin_router  # THIP_POS_MODEL_V1
 app.include_router(pos_admin_router)
+from app.pos_print_wt32 import router as pos_print_wt32_router  # THIP_PRINT_WT32_V1
+app.include_router(pos_print_wt32_router)
 # Legacy actor_user_id routes disabled
 
 @app.get("/health")

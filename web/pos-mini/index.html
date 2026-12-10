@@ -328,6 +328,7 @@ async function loadBranch(){
  S.kitchenOn=!!(kc.data && kc.data.enabled && (kc.data.stations||[]).some(x=>x.code===KITCHEN && x.is_active));
  S.bank=bk.data; S.kcfg=kc.data;
  localStorage.setItem("pm_branch",B()); showLogo($("#h-logo"), B()); pmAppIcon(B());
+ PRN.devs=null; prnLoad();  /* THIP_PRINT_WT32_V1 */
  await loadMeta(); S.q="";
  S.cat=menuCats()[0]||null;
  KS.seen=null; if(kOnly()){ S.tab="kitchen"; return showKitchen(); }
@@ -673,7 +674,7 @@ function tableMenu(){
   <button class="opt" id="tm-print">🧾 In phiếu tạm tính</button>`);
  $("#tm-move").onclick=()=>pickTable(false);
  $("#tm-merge").onclick=()=>pickTable(true);
- $("#tm-print").onclick=()=>{ closeSheet(); window.open(`/pos/payment-print/session/${sa.session_id}/receipt`,"_blank"); };
+ $("#tm-print").onclick=()=>{ closeSheet(); printReceipt(sa.session_id, false); };
 }
 function pickTable(merge){
  const sa=S.sales[S.cur.id];
@@ -759,7 +760,7 @@ function paidDone(sid, name, amt){
  sheet(`<div class="title" style="text-align:center">✅ Đã thu ${money(amt)}</div><div class="sub" style="text-align:center">${esc(name)}</div>
   <div style="height:12px"></div><button class="ghost" id="pd-print" style="width:100%">🧾 In hóa đơn</button>
   <div style="height:8px"></div><button class="big" id="pd-ok">Xong</button>`);
- $("#pd-print").onclick=()=>window.open(`/pos/payment-print/session/${sid}/receipt`,"_blank");
+ $("#pd-print").onclick=()=>printReceipt(sid, false);
  $("#pd-ok").onclick=()=>{ closeSheet(); showTables(); };
  S.cur=null; showTables();
 }
@@ -910,7 +911,7 @@ function logLine(l){
  else what="In lại hóa đơn";
  return `<div class="blog"><b>${BLA[l.action]||esc(l.action)}</b> · ${esc(l.table_name||d.table||"")} · ${hm(l.created_at)} · ${esc(l.user_name||"")}<br>${what}${l.reason&&l.action!=="REPRINT"?`<br><span class="sub">Lý do: ${esc(l.reason)}</span>`:""}</div>`;
 }
-function printBill(sid){ window.open(`/pos/payment-print/session/${sid}/receipt?reprint=1`,"_blank"); }
+function printBill(sid){ printReceipt(sid, true); }  /* THIP_PRINT_WT32_V1: qua WT32 nếu có */
 async function showHistory(seg){
  RP.date=RP.date||today(); RP.f=RP.f||"all";
  $("#main").innerHTML=seg+`<div class="row"><input type="date" id="hs-d" value="${RP.date}" class="grow"><input id="hs-q" placeholder="Tìm bàn / số bill" value="${esc(RP.q)}" class="grow"></div><div id="hs-l" style="margin-top:10px" class="muted">Đang tải…</div>`;
@@ -980,7 +981,7 @@ async function billSheet(x){
   ${mgr&&isPaid&&!shiftOpen?`<div class="sub" style="margin-top:8px;color:var(--warn)">Chưa mở ca thu ngân: mở ca rồi mới sửa / hoàn được.</div>`:""}
   ${mgr&&isPaid&&shiftOpen&&oldShift?`<div class="sub" style="margin-top:8px">Bill thuộc ca đã đóng sổ: chỉ Trả món / Hoàn tiền, không mở lại được.</div>`:""}
   ${log.length?`<div class="card" style="margin-top:10px"><b>Nhật ký bill</b>${log.map(logLine).join("")}</div>`:""}`);
- const bp=$("#bs-print"); if(bp) bp.onclick=()=>{ printBill(x.session_id); setTimeout(()=>billSheet(x),1500); };
+ const bp=$("#bs-print"); if(bp) bp.onclick=()=>{ if(prnReady()){ closeSheet(); printBill(x.session_id); } else { printBill(x.session_id); setTimeout(()=>billSheet(x),1500); } };
  const bo=$("#bs-open"); if(bo) bo.onclick=async()=>{ closeSheet(); await reloadSales(); S.tab="tables"; openTable(info.session.table_id); };
  const be=$("#bs-edit"); if(be) be.onclick=()=>reopenSheet(x, pays);
  const br=$("#bs-ref"); if(br) br.onclick=()=>refundSheet(x, info, left);
@@ -1094,7 +1095,7 @@ async function showAdmin(){
  setTabs(); $("#bar").classList.add("hide");
  $("#h-title").textContent="Quản lý"; $("#h-sub").textContent=`${S.me.full_name} · Quản lý quán`;
  if(!canMenu()&&!canTbl()){ $("#main").innerHTML=`<div class="card muted">Tài khoản này không có quyền quản lý.</div>`; return; }
- const segs=[]; if(canMenu()) segs.push(["menu","🍺 Món"]); if(canTbl()) segs.push(["tables","🪑 Bàn"]); if(canMenu()) segs.push(["stock","📦 Kho"]); if(isMgr()) segs.push(["staff","👤 NV"],["settings","⚙️ Cài đặt"]);
+ const segs=[]; if(canMenu()) segs.push(["menu","🍺 Món"]); if(canTbl()) segs.push(["tables","🪑 Bàn"]); if(canMenu()) segs.push(["stock","📦 Kho"]); if(isMgr()) segs.push(["staff","👤 NV"],["printer","🖨 Máy in"],["settings","⚙️ Cài đặt"]);
  if(!segs.some(s=>s[0]===AD.sub)) AD.sub=segs[0][0];
  const seg=`<div class="seg" id="ad-seg">${segs.map(([k,n])=>`<button data-s="${k}" class="${AD.sub===k?"on":""}">${n.replace(" ","<br>")}</button>`).join("")}</div>`;
  try{
@@ -1102,6 +1103,7 @@ async function showAdmin(){
   else if(AD.sub==="stock") await renderStock(seg);
   else if(AD.sub==="tables"){ AD.layout=(await api(`/api/v1/webpos/admin/layout?branch_id=${B()}`)).data; renderAdminTables(seg); }
   else if(AD.sub==="staff") await renderStaff(seg);
+  else if(AD.sub==="printer") await renderPrinter(seg);
   else await renderSettings(seg);
  }catch(e){ $("#main").innerHTML=seg+`<div class="card muted">${esc(e.message)}</div>`; }
  $$("#ad-seg button").forEach(b=>b.onclick=()=>{ AD.sub=b.dataset.s; AD.ord=null; showAdmin(); });
@@ -1388,6 +1390,122 @@ function staffSheet(u){
  const l=$("#su-lock"); if(l) l.onclick=()=>{ if(confirm(`Khóa ${u.full_name}?`)) st(false); };
  const o=$("#su-open"); if(o) o.onclick=()=>st(true);
 }
+/* ---------- THIP_PRINT_WT32_V1: máy in qua bo WT32 (Wi-Fi ra thip.vn, dây LAN thẳng vào máy in) ---------- */
+const WTA="/api/v1/webpos/print-pairing";
+const PRN={devs:null, watchAt:0};
+const WT_ERR={PRINTER_UNREACHABLE:"WT32 không liên lạc được máy in: kiểm tra dây LAN, nguồn máy in, IP máy in.",PRINTER_TIMEOUT:"Máy in không nhận hết dữ liệu (hết giấy / kẹt giấy?).",
+ DOWNLOAD_FAILED:"WT32 tải bill bị lỗi (Wi-Fi yếu?).",TOO_LARGE:"Bill quá dài.",NO_PRINTER_CONFIG:"WT32 chưa nhận IP máy in.",NO_RESULT:"WT32 không báo kết quả (mất điện / mất mạng?).",OTHER:"WT32 báo lỗi."};
+async function prnLoad(watch){
+ try{ PRN.devs=(await api(`${WTA}/devices?branch_id=${B()}${watch?"&watch=1":""}`)).data.devices; }catch(e){ PRN.devs=PRN.devs||[]; }
+ return PRN.devs;
+}
+const prnReady=()=>(PRN.devs||[]).some(d=>d.online&&d.printerIp&&d.useForBill);
+setInterval(()=>{ if(S.me && !document.hidden && !$("#app").classList.contains("hide")) prnLoad(); }, 30000);
+async function waitJob(jid, ms){
+ const t0=Date.now();
+ while(Date.now()-t0<ms){
+  await new Promise(r=>setTimeout(r,800));
+  try{ const st=(await api(`${WTA}/jobs/${jid}/status?branch_id=${B()}`)).data; if(st.status!=="QUEUED"&&st.status!=="SENT") return st; }catch(e){}
+ }
+ return null;
+}
+/* In bill: có máy in WT32 đang kết nối thì gửi qua WT32, không thì (hoặc lỗi) in bằng trình duyệt như cũ */
+function printReceipt(sid, reprint){
+ const url=`/pos/payment-print/session/${sid}/receipt`+(reprint?"?reprint=1":"");
+ if(!prnReady()){ window.open(url,"_blank"); return; }
+ wtPrint(sid, reprint, url);
+}
+async function wtPrint(sid, reprint, url){
+ let logged=false;
+ const fb=why=>{ sheet(`<div class="title">🖨 Chưa in được qua máy in</div><div class="sub">${esc(why)}</div><div style="height:12px"></div>
+   <button class="big" id="wt-fb" style="width:100%">🧾 In bằng trình duyệt</button><div style="height:8px"></div><button class="ghost" id="wt-x" style="width:100%">Đóng</button>`);
+  $("#wt-fb").onclick=()=>{ closeSheet(); window.open(logged? url.replace("?reprint=1","") : url,"_blank"); }; $("#wt-x").onclick=closeSheet; haptic("err"); };
+ toast("🖨 Đang gửi máy in…");
+ let jid;
+ try{ jid=(await post(`${WTA}/print`,{branch_id:B(),session_id:sid,reprint:!!reprint})).data.jobId; logged=!!reprint; }
+ catch(e){ prnLoad(); return fb(e.message); }
+ const st=await waitJob(jid, 15000);
+ if(st&&st.status==="DONE"){ haptic("ok"); toast("🖨 Đã in ✓"); return; }
+ prnLoad();
+ fb(st? (WT_ERR[st.error]||"Máy in chưa nhận lệnh, WT32 đang mất kết nối?") : "Máy in chưa phản hồi sau 15 giây. Nếu lát nữa máy in vẫn ra bill thì không cần in lại.");
+}
+function wtAgo(ms){ if(!ms) return "chưa"; const s=Math.max(0,Math.round((Date.now()-ms)/1000)); return s<60? `${s} giây trước` : s<3600? `${Math.round(s/60)} phút trước` : new Date(ms).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"}); }
+const OKC="color:var(--ok)", BADC="color:var(--bad)", WRN="color:var(--warn)";
+function wtCard(d){
+ const pr=!d.printerIp? `<span style="${WRN}">chưa nhập IP máy in</span>` : !d.cfgSynced? `<span style="${WRN}">⏳ đang gửi cấu hình xuống bo…</span>`
+  : d.printerReachable===true? `<span style="${OKC}">✅ liên lạc được</span>` : d.printerReachable===false? `<span style="${BADC}">❌ không liên lạc được</span>` : "…";
+ const pb=d.probe? {PENDING:`<span style="${WRN}">⏳ Đang chờ WT32 phản hồi…</span>`,ACKNOWLEDGED:`<span style="${OKC}">✅ WT32 đã phản hồi</span>`,EXPIRED:`<span style="${BADC}">❌ WT32 không phản hồi trong 2 phút</span>`}[d.probe.state] : "";
+ const lj=d.lastJob? `${d.lastJob.kind==="TEST"?"In thử":"Bill"} ${wtAgo(d.lastJob.created_at)}: `+({DONE:`<span style="${OKC}">đã in ✓</span>`,FAILED:`<span style="${BADC}">lỗi – ${esc(WT_ERR[d.lastJob.error]||d.lastJob.error||"")}</span>`,
+  EXPIRED:`<span style="${BADC}">bo không nhận lệnh</span>`,CANCELLED:"đã hủy",QUEUED:"đang chờ bo…",SENT:"bo đang in…"}[d.lastJob.status]||d.lastJob.status) : "";
+ return `<div class="card" data-dev="${esc(d.deviceId)}">
+  <div class="row"><b class="grow">🖨 ${esc(d.name)}</b><b style="${d.online?OKC:BADC}">● ${d.online?"Đã kết nối":"Mất kết nối"}</b></div>
+  <div class="sub">Bo ${esc(d.deviceId)} · ${esc(d.firmware||"")}${d.rssi!=null?` · Wi-Fi ${d.rssi} dBm`:""} · báo lần cuối ${wtAgo(d.lastSeen)}</div>
+  <div class="sub">${d.printerLink==="WIFI"?"Kết nối máy in: Wi-Fi quán":`Dây LAN: ${d.ethLink===true?`<span style="${OKC}">✅ có tín hiệu</span>`:d.ethLink===false?`<span style="${BADC}">❌ chưa cắm / không có tín hiệu</span>`:"…"}`} · Máy in: ${pr}</div>
+  ${pb?`<div class="sub">Kiểm tra kết nối: ${pb}</div>`:""}${lj?`<div class="sub">${lj}</div>`:""}
+  <label class="f">Máy in nối với bo bằng</label><select class="wt-link"><option value="ETH" ${d.printerLink!=="WIFI"?"selected":""}>Dây LAN cắm thẳng vào bo</option><option value="WIFI" ${d.printerLink==="WIFI"?"selected":""}>Wi-Fi quán (máy in có Wi-Fi, IP cố định)</option></select>
+  <div class="row" style="gap:8px;margin-top:6px"><div class="grow"><label class="f">IP máy in</label><input class="wt-ip" inputmode="decimal" placeholder="VD 192.168.1.87" value="${esc(d.printerIp||"")}"></div>
+   <div style="width:90px"><label class="f">Cổng</label><input class="wt-port" inputmode="numeric" value="${esc(d.printerPort||9100)}"></div></div>
+  <div class="wt-lipbox" style="${d.printerLink==="WIFI"?"display:none":""}"><label class="f">IP của bo phía máy in (để trống = tự đặt)</label><input class="wt-lip" inputmode="decimal" placeholder="tự đặt số cuối .250" value="${esc(d.localIp||"")}"></div>
+  <label class="chk"><input type="checkbox" class="wt-bill" ${d.useForBill?"checked":""}> Dùng máy này để in bill</label>
+  <button class="big wt-save" style="width:100%">Lưu cấu hình máy in</button>
+  <div class="row" style="gap:8px;margin-top:8px"><button class="ghost grow wt-probe">📶 Kiểm tra kết nối</button><button class="ghost grow wt-test">🧾 In thử</button></div>
+  <button class="ghost wt-del" style="width:100%;margin-top:8px;${BADC};border-color:var(--bad)">Gỡ bo này khỏi quán</button></div>`;
+}
+async function renderPrinter(seg){
+ const devs=await prnLoad(true);
+ $("#main").innerHTML=seg+`<div class="card"><b>🖨 Máy in qua bo WT32</b><div class="sub">Bo WT32 vào Wi-Fi quán, nhận bill từ thip.vn rồi đưa vào máy in (qua dây LAN, hoặc qua Wi-Fi nếu máy in có Wi-Fi). Có máy in đang kết nối thì nút In bill in thẳng ra máy, lỗi thì tự đưa về in bằng trình duyệt như cũ.</div>
+   <div style="height:8px"></div><button class="big" id="wt-add" style="width:100%">＋ Thêm WT32</button></div>
+  ${devs.length? devs.map(wtCard).join("") : `<div class="card muted">Chưa có bo WT32 nào. Bấm “Thêm WT32” để lấy mã ghép.</div>`}
+  <div class="card sub">IP máy in: tắt máy in, giữ nút FEED rồi bật lại để in phiếu cấu hình, xem dòng IP Address / Subnet Mask / Port. Máy in có dây LAN: cắm thẳng từ WT32 sang máy in. Máy in Wi-Fi: cho máy in vào Wi-Fi quán và đặt IP cố định (trên máy in hoặc giữ chỗ trong modem), chọn “Wi-Fi quán”.</div>`;
+ $("#wt-add").onclick=wtAddSheet;
+ $$("[data-dev]").forEach(el=>{
+  const id=el.dataset.dev, q=s=>el.querySelector(s);
+  el.addEventListener("input",()=>{ el.dataset.dirty="1"; }); el.addEventListener("change",()=>{ el.dataset.dirty="1"; });
+  q(".wt-link").onchange=()=>{ q(".wt-lipbox").style.display=q(".wt-link").value==="WIFI"?"none":""; };
+  q(".wt-save").onclick=async()=>{
+   const ip=q(".wt-ip").value.trim(); if(!ip) return toast("Nhập IP máy in",1);
+   const lk=q(".wt-link").value;
+   try{ await api(`${WTA}/devices/${id}`,{method:"PATCH",body:{branch_id:B(),printer_link:lk,printer_ip:ip,printer_port:Number(q(".wt-port").value)||9100,local_ip:lk==="ETH"?(q(".wt-lip").value.trim()||null):null,use_for_bill:q(".wt-bill").checked}});
+    haptic("ok"); toast("Đã lưu, bo sẽ nhận cấu hình trong vài giây"); showAdmin(); }catch(e){ toast(e.message,1); } };
+  q(".wt-probe").onclick=async()=>{ try{ await post(`${WTA}/devices/${id}/probes`,{branch_id:B()}); toast("Đã gửi, chờ WT32 phản hồi…"); showAdmin(); }catch(e){ toast(e.message,1); } };
+  q(".wt-test").onclick=async()=>{
+   const b=q(".wt-test"); b.classList.add("loading");
+   try{ const jid=(await post(`${WTA}/devices/${id}/test-print`,{branch_id:B()})).data.jobId; const st=await waitJob(jid,15000);
+    if(st&&st.status==="DONE"){ haptic("ok"); toast("🖨 Đã in thử ✓ Anh xem giấy có cắt không"); } else toast(st? (WT_ERR[st.error]||"Bo không nhận lệnh") : "Máy in chưa phản hồi sau 15 giây",1);
+   }catch(e){ toast(e.message,1); } finally{ b.classList.remove("loading"); showAdmin(); } };
+  q(".wt-del").onclick=async()=>{ if(!confirm(`Gỡ bo ${id} khỏi quán? Muốn dùng lại phải ghép lại bằng mã mới.`)) return;
+   try{ await post(`${WTA}/devices/${id}/revoke`,{branch_id:B()}); toast("Đã gỡ"); showAdmin(); }catch(e){ toast(e.message,1); } };
+ });
+}
+async function wtAddSheet(){
+ let r; try{ r=(await post(`${WTA}/codes`,{branch_id:B()})).data; }catch(e){ return toast(e.message,1); }
+ const before=new Set((PRN.devs||[]).map(d=>d.deviceId));
+ sheet(`<div class="title">＋ Thêm bo WT32</div><div class="sub">Mã ghép (dùng 1 lần, hết hạn sau <b id="wt-left">10:00</b>):</div>
+  <div id="wt-code" style="font:900 30px/1.3 ui-monospace,Consolas,monospace;letter-spacing:3px;text-align:center;margin:12px 0;padding:10px;border:2px dashed var(--line);border-radius:12px;user-select:all">${esc(r.code)}</div>
+  <button class="ghost" id="wt-copy" style="width:100%">📋 Sao chép mã</button>
+  <div class="card" style="margin-top:10px"><b>Cách ghép</b>
+   <div class="sub">1. Cắm nguồn WT32. Điện thoại vào Wi-Fi <b>WT32-SETUP-…</b> (mật khẩu do người lắp đặt cung cấp).</div>
+   <div class="sub">2. Mở <b>http://192.168.4.1</b>, chọn Wi-Fi của quán (loại 2,4 GHz), nhập mật khẩu Wi-Fi và mã ở trên.</div>
+   <div class="sub">3. Điện thoại quay lại Wi-Fi thường. Màn này tự báo khi bo đã kết nối.</div></div>
+  <div class="sub" id="wt-st" style="text-align:center;margin-top:8px">⏳ Đang chờ bo kết nối…</div>
+  <div style="height:8px"></div><button class="ghost" id="wt-close" style="width:100%">Đóng</button>`);
+ $("#wt-copy").onclick=()=>{ try{ navigator.clipboard.writeText(r.code); toast("Đã chép mã"); }catch(e){} };
+ $("#wt-close").onclick=()=>{ closeSheet(); showAdmin(); };
+ const tick=setInterval(async()=>{
+  if(!$("#wt-left")){ clearInterval(tick); return; }
+  const left=Math.max(0,Math.round((r.expiresAt-Date.now())/1000));
+  $("#wt-left").textContent=`${Math.floor(left/60)}:${String(left%60).padStart(2,"0")}`;
+  if(left===0){ $("#wt-st").textContent="Mã đã hết hạn, đóng lại rồi bấm Thêm WT32 để lấy mã mới."; clearInterval(tick); return; }
+  if(left%2) return;
+  const devs=await prnLoad(true), nw=devs.find(d=>!before.has(d.deviceId));
+  if(nw && $("#wt-st")){ clearInterval(tick); haptic("ok"); $("#wt-st").innerHTML=`<b style="${OKC}">✅ Đã ghép bo ${esc(nw.deviceId)}${nw.online?" · Đã kết nối":""}</b><div class="sub">Đóng lại rồi nhập IP máy in.</div>`; }
+ }, 1000);
+}
+setInterval(()=>{ /* màn Máy in tự cập nhật trạng thái 3 giây (không làm mới khi đang gõ) */
+ const a=document.activeElement;
+ if(S.me && S.tab==="admin" && AD.sub==="printer" && $("#sheet").classList.contains("hide") && !document.hidden && !(a && /^(INPUT|SELECT)$/.test(a.tagName)) && !$("[data-dev][data-dirty]")) showAdmin();
+}, 3000);
+
 async function renderSettings(seg){
  const [bk,kc,rs]=await Promise.all([api(`/api/v1/webpos/payment-print/settings?branch_id=${B()}`), api(`/api/v1/webpos/kitchen-routing?branch_id=${B()}`),
   api(`/api/v1/webpos/mini/report-settings?branch_id=${B()}`).catch(()=>({data:null}))]);
