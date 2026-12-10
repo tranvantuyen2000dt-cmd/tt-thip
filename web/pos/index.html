@@ -5361,6 +5361,7 @@ function thipWhUrl(path){
 }
 
 async function thipWhLoadAll(){
+    try{ if(typeof branchId!=="undefined"&&branchId){ thipWhState.branchId=Number(branchId); } }catch(e){} /* THIP_POS13_V1 */
     const [
         overview,
         master,

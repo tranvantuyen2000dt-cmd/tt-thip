@@ -156,7 +156,10 @@ label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
 .imgbox{display:flex;gap:10px;align-items:center;margin:8px 0}
 .imgbox img{width:84px;height:84px;object-fit:cover;border-radius:10px;background:#eee}
 .mv{width:32px;height:32px;background:var(--bg);color:var(--tx);font-weight:700;flex:none}
-#ad-seg{gap:6px}#ad-seg button{padding:7px 2px;font-size:13px;line-height:1.25;white-space:nowrap}
+#ad-seg{gap:6px;display:grid;grid-template-columns:repeat(4,1fr)} /* THIP_POS13_V1: tối đa 8 mục, 2 hàng */
+.wl{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line,#eee)}.wl:last-child{border:0}
+.wl .q{font-weight:700;white-space:nowrap}.wl.low .q{color:#b45309}.wl.out .q{color:var(--bad,#c0392b)}
+.og{border:1px solid var(--line,#e5e5e5);border-radius:12px;padding:10px;margin-top:10px}#ad-seg button{padding:7px 2px;font-size:13px;line-height:1.25;white-space:nowrap}
 .big2{font-size:22px;text-align:center;font-weight:700}
 .stk{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
 .stk:last-child{border-bottom:0}
@@ -235,6 +238,9 @@ function sortMenu(list){
   ||((metaOf(a.id).sort??1e9)-(metaOf(b.id).sort??1e9))||(a.id-b.id));
 }
 async function loadMeta(){ try{ S.mm=(await api(`/api/v1/webpos/mini/menu-meta?branch_id=${B()}`)).data; }catch(e){ S.mm={meta:{},cats:[],top:[],stock:{}}; } S.menu=sortMenu(S.menu); }
+/* THIP_POS13_V1: gói tính năng của quán (chưa đặt gói = bật hết) */
+const F = k => !S.feat || S.feat[k] !== false;
+async function loadFeat(){ try{ S.feat=(await api(`/api/v1/webpos/mini13/features?branch_id=${B()}`)).data.features; }catch(e){ S.feat=null; } }
 /* bấm giữ ~0,45 giây: mở bảng nhập số lượng; chạm thường: +1 */
 function bindHold(el, onTap, onHold){
  let t=null, held=false, x0=0, y0=0;
@@ -326,7 +332,7 @@ async function loadBranch(){
  ]);
  S.menu=(m.data||[]).slice(); S.shift=sh.data && sh.data.status==="OPEN"? sh.data : null; S.choices={};
  S.kitchenOn=!!(kc.data && kc.data.enabled && (kc.data.stations||[]).some(x=>x.code===KITCHEN && x.is_active));
- S.bank=bk.data; S.kcfg=kc.data;
+ S.bank=bk.data; S.kcfg=kc.data; await loadFeat(); if(!F("kitchen")) S.kitchenOn=false;
  localStorage.setItem("pm_branch",B()); showLogo($("#h-logo"), B()); pmAppIcon(B());
  PRN.devs=null; prnLoad();  /* THIP_PRINT_WT32_V1 */
  await loadMeta(); S.q="";
@@ -355,7 +361,7 @@ function shiftLine(){ return S.shift? `Ca mở ${hm(S.shift.opened_at)}` : "Chư
 
 /* ---------- tự cập nhật (khách gọi, bếp, bàn) ---------- */
 async function pollGuest(){
- if(!can("pos.guest.manage")){ S.guest=[]; return; }
+ if(!can("pos.guest.manage") || !F("qr_order")){ S.guest=[]; return; }
  try{ const r=await api(`/api/v1/webpos/guest-requests?branch_id=${B()}`); const n=(r.data||[]).length; if(n>S.guest.length){ haptic("ok"); try{ navigator.vibrate && navigator.vibrate(200); }catch(e){} } S.guest=r.data||[]; }catch(e){}
 }
 setInterval(async()=>{
@@ -512,7 +518,7 @@ async function ensureDraft(){
  S.draft={id:r.data.order_id,status:"draft"}; return r.data.order_id;
 }
 async function getChoices(pid){
- if(!S.choices[pid]){ const d=await api(`/api/v1/webpos/products/${pid}/choices?branch_id=${B()}`); S.choices[pid]=d.data; }
+ if(!S.choices[pid]){ const d=await api(`/api/v1/webpos/products/${pid}/choices?branch_id=${B()}`); S.choices[pid]={...d.data, option_groups:(d.data.option_groups||[]).filter(g=>(g.options||[]).length&&g.max_select>0)}; }  /* THIP_POS13_V1: bỏ nhóm đã xóa */
  return S.choices[pid];
 }
 function holdItem(pid){
@@ -671,7 +677,9 @@ function tableMenu(){
  sheet(`<div class="title">${esc(S.cur.name)}</div>
   <button class="opt" id="tm-move">🔀 Chuyển sang bàn khác (bàn trống)</button>
   <button class="opt" id="tm-merge">🔗 Gộp bàn này vào bàn khác đang có khách</button>
-  <button class="opt" id="tm-print">🧾 In phiếu tạm tính</button>`);
+  <button class="opt" id="tm-print">🧾 In phiếu tạm tính</button>
+  ${F("crm")&&can("pos.view")?`<button class="opt" id="tm-crm">👥 Khách thân thiết (tích / dùng điểm)</button>`:""}`);
+ if($("#tm-crm")) $("#tm-crm").onclick=()=>crmTableSheet(sa);  /* THIP_POS13_V1 */
  $("#tm-move").onclick=()=>pickTable(false);
  $("#tm-merge").onclick=()=>pickTable(true);
  $("#tm-print").onclick=()=>{ closeSheet(); printReceipt(sa.session_id, false); };
@@ -1095,12 +1103,16 @@ async function showAdmin(){
  setTabs(); $("#bar").classList.add("hide");
  $("#h-title").textContent="Quản lý"; $("#h-sub").textContent=`${S.me.full_name} · Quản lý quán`;
  if(!canMenu()&&!canTbl()){ $("#main").innerHTML=`<div class="card muted">Tài khoản này không có quyền quản lý.</div>`; return; }
- const segs=[]; if(canMenu()) segs.push(["menu","🍺 Món"]); if(canTbl()) segs.push(["tables","🪑 Bàn"]); if(canMenu()) segs.push(["stock","📦 Kho"]); if(isMgr()) segs.push(["staff","👤 NV"],["printer","🖨 Máy in"],["settings","⚙️ Cài đặt"]);
+ const segs=[]; if(canMenu()) segs.push(["menu","🍺 Món"]); if(canTbl()) segs.push(["tables","🪑 Bàn"]); if(canMenu()&&F("stock")) segs.push(["stock","📦 Kho"]);
+ if(canMenu()&&F("warehouse")) segs.push(["wh","🥫 Nguyên liệu"]); if(canMenu()&&F("crm")) segs.push(["crm","👥 Khách"]);  /* THIP_POS13_V1 */
+ if(isMgr()) segs.push(["staff","👤 NV"]); if(isMgr()&&F("wt32")) segs.push(["printer","🖨 Máy in"]); if(isMgr()) segs.push(["settings","⚙️ Cài đặt"]);
  if(!segs.some(s=>s[0]===AD.sub)) AD.sub=segs[0][0];
  const seg=`<div class="seg" id="ad-seg">${segs.map(([k,n])=>`<button data-s="${k}" class="${AD.sub===k?"on":""}">${n.replace(" ","<br>")}</button>`).join("")}</div>`;
  try{
   if(AD.sub==="menu"){ AD.menu=(await api(`/api/v1/webpos/admin/menu?branch_id=${B()}`)).data; await loadMeta(); renderAdminMenu(seg); }
   else if(AD.sub==="stock") await renderStock(seg);
+  else if(AD.sub==="wh") await renderWh(seg);
+  else if(AD.sub==="crm") await renderCrm(seg);
   else if(AD.sub==="tables"){ AD.layout=(await api(`/api/v1/webpos/admin/layout?branch_id=${B()}`)).data; renderAdminTables(seg); }
   else if(AD.sub==="staff") await renderStaff(seg);
   else if(AD.sub==="printer") await renderPrinter(seg);
@@ -1202,7 +1214,11 @@ function editProductSheet(p){
    <label class="chk"><input type="checkbox" id="ep-k" ${(keep?keep.k:p.production_station===KITCHEN)?"checked":""}> 🔥 Món làm ở bếp</label>
    <div class="seg"><button data-a="1" class="${active?"on":""}">✅ Đang bán</button><button data-a="0" class="${active?"":"on"}">⛔ Tạm hết</button></div>
    <div class="sub">Tạm hết: món ẩn khỏi màn gọi món (và khỏi menu khách quét QR), bật lại lúc nào cũng được.</div>
+   ${F("topping")?`<button class="ghost" id="ep-opt" style="width:100%;margin-top:10px">🧋 Size & topping (đường, đá, thêm topping…)</button>`:""}
+   ${F("warehouse")?`<button class="ghost" id="ep-rcp" style="width:100%;margin-top:8px">🥫 Công thức (trừ nguyên liệu khi bán)</button>`:""}
    <div style="height:12px"></div><button class="big" id="ep-go">Lưu</button>`);
+  if($("#ep-opt")) $("#ep-opt").onclick=()=>optSheet(p);
+  if($("#ep-rcp")) $("#ep-rcp").onclick=()=>recipeSheet(p);
   priceInput($("#ep-price"));
   const snap=()=>({name:$("#ep-name").value, price:$("#ep-price").value, cat:Number($("#ep-cat").value), k:$("#ep-k").checked});
   $$("#sheet-in [data-a]").forEach(b=>b.onclick=()=>{ const s=snap(); active=b.dataset.a==="1"; draw(s); });
@@ -1227,6 +1243,248 @@ function editProductSheet(p){
  };
  draw();
 }
+/* ================= THIP_POS13_V1: Size & topping, Công thức, Kho nguyên liệu, Khách thân thiết =================
+   Dùng API CŨ của THIP POS (admin/products/*, warehouse/*, crm/*); chỉ sửa/xóa/chép topping dùng /mini13 (API cũ chỉ có tạo). */
+const UNIT_VI={G:"g",ML:"ml",CHAI:"chai",MUONG:"muỗng",CAI:"cái",KG:"kg",L:"lít"};
+const unitVi=c=>UNIT_VI[c]||String(c||"").toLowerCase();
+const OPT_PRESET=[
+ {name:"Topping",min:0,max:5,opts:[["Trân châu đen",5000],["Thạch",5000],["Pudding",7000]]},
+ {name:"Mức đường",min:1,max:1,opts:[["100% đường",0],["70% đường",0],["50% đường",0],["Không đường",0]]},
+ {name:"Mức đá",min:1,max:1,opts:[["Đá bình thường",0],["Ít đá",0],["Không đá",0]]},
+ {name:"Tùy chọn",min:0,max:1,opts:[]}];
+let WHI=null; /* cache nguyên liệu cho ô chọn */
+async function whIngredients(force){ if(!F("warehouse")) return []; if(!WHI||force){ try{ WHI=(await api(`/api/v1/webpos/mini13/ingredients?branch_id=${B()}`)).data; }catch(e){ WHI=[]; } } return WHI; }
+const ingSel=(id,sel)=>`<select id="${id}"><option value="0">— không trừ kho —</option>${(WHI||[]).map(i=>`<option value="${i.id}" ${i.id===sel?"selected":""}>${esc(i.name)} (${unitVi(i.unit)})</option>`).join("")}</select>`;
+
+async function optSheet(p){
+ let d; try{ [d]=await Promise.all([api(`/api/v1/webpos/mini13/products/${p.id}/options?branch_id=${B()}`).then(r=>r.data), whIngredients()]); }catch(e){ return toast(e.message,1); }
+ const rule=g=> g.min_select>0 ? (g.max_select<=1?"Bắt buộc chọn 1":`Bắt buộc ${g.min_select}–${g.max_select}`) : (g.max_select<=1?"Chọn 1, không bắt buộc":`Chọn nhiều, tối đa ${g.max_select}`);
+ sheet(`<div class="title">Size & topping · ${esc(p.name)}</div><div class="sub">Khách và nhân viên chọn khi gọi món; giá cộng thêm vào món; bill và bếp tự ghi rõ.</div>
+  <div class="og"><div class="row"><b class="grow">📏 Size / loại</b><button class="ghost" id="os-addv">＋ Size</button></div>
+   ${d.variants.map(v=>`<button class="arow ${v.is_active?"":"off"}" data-ve="${v.id}"><span class="grow">${esc(v.name)}${v.is_active?"":' <span class="tag">tắt</span>'}</span><span class="pr">${Number(v.price_delta)?(Number(v.price_delta)>0?"+":"")+money(v.price_delta):"giá gốc"}</span></button>`).join("")||'<div class="sub">Chưa có size (bán 1 giá).</div>'}</div>
+  ${d.option_groups.map(g=>`<div class="og"><div class="row"><b class="grow">${esc(g.name)}</b><button class="ghost" data-ge="${g.id}">Sửa</button></div><div class="sub">${rule(g)}</div>
+   ${g.options.map(o=>`<button class="arow ${o.is_active?"":"off"}" data-oe="${o.id}" data-g="${g.id}"><span class="grow">${esc(o.name)}${o.is_active?"":' <span class="tag">tắt</span>'}${o.ingredient_id&&WHI?`<div class="sub">trừ ${fq(o.ing_qty)} ${unitVi((WHI.find(i=>i.id===o.ingredient_id)||{}).unit)} ${esc((WHI.find(i=>i.id===o.ingredient_id)||{}).name||"")}</div>`:""}</span><span class="pr">${Number(o.price_delta)?"+"+money(o.price_delta):"0đ"}</span></button>`).join("")}
+   <div class="row" style="margin-top:6px"><button class="ghost grow" data-oa="${g.id}">＋ Thêm lựa chọn</button><button class="ghost" data-gc="${g.id}">⧉ Chép sang món khác</button></div></div>`).join("")}
+  <div class="sub" style="margin-top:12px">Thêm nhóm nhanh:</div>
+  <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">${OPT_PRESET.map((x,i)=>`<button class="ghost" data-pr="${i}">＋ ${esc(x.name)}</button>`).join("")}</div>`);
+ const back=()=>optSheet(p);
+ $("#os-addv").onclick=()=>variantForm(p,null,back);
+ $$("[data-ve]").forEach(b=>b.onclick=()=>variantForm(p,d.variants.find(v=>v.id===Number(b.dataset.ve)),back));
+ $$("[data-ge]").forEach(b=>b.onclick=()=>groupForm(p,d.option_groups.find(g=>g.id===Number(b.dataset.ge)),back));
+ $$("[data-oe]").forEach(b=>b.onclick=()=>{ const g=d.option_groups.find(x=>x.id===Number(b.dataset.g)); optionForm(g,g.options.find(o=>o.id===Number(b.dataset.oe)),back); });
+ $$("[data-oa]").forEach(b=>b.onclick=()=>optionForm(d.option_groups.find(x=>x.id===Number(b.dataset.oa)),null,back));
+ $$("[data-gc]").forEach(b=>b.onclick=()=>copyGroupForm(p,d.option_groups.find(x=>x.id===Number(b.dataset.gc)),back));
+ $$("[data-pr]").forEach(b=>b.onclick=async()=>{ const x=OPT_PRESET[Number(b.dataset.pr)];
+  const name=x.opts.length? x.name : (prompt("Tên nhóm (VD: Size ly, Độ cay):")||"").trim(); if(!name) return;
+  if(d.option_groups.some(g=>g.name.toLowerCase()===name.toLowerCase())) return toast(`Món đã có nhóm ${name}`,1);
+  b.classList.add("loading");
+  try{ const g=(await post(`/api/v1/webpos/admin/products/${p.id}/option-groups`,{branch_id:B(),name,min_select:x.min,max_select:x.max})).data;
+   for(const [n,pr] of x.opts) await post(`/api/v1/webpos/admin/option-groups/${g.id}/options`,{branch_id:B(),name:n,price_delta:pr});
+   S.choices={}; haptic("ok"); toast(`Đã thêm nhóm ${name}`); back(); }catch(e){ toast(e.message,1); b.classList.remove("loading"); } });
+}
+function variantForm(p,v,back){
+ sheet(`<div class="title">${v?"Sửa size":"Thêm size"} · ${esc(p.name)}</div>
+  <label class="f">Tên (VD: Size L, Ly lớn)</label><input id="vf-n" value="${esc(v?v.name:"")}">
+  <label class="f">Giá cộng thêm so với giá món (đồng, có thể 0)</label><input id="vf-p" inputmode="numeric" value="${v?Math.round(v.price_delta).toLocaleString("vi-VN"):""}">
+  ${v?`<label class="chk"><input type="checkbox" id="vf-a" ${v.is_active?"checked":""}> Đang dùng</label>`:""}
+  <div class="row" style="margin-top:12px"><button class="ghost" id="vf-x">← Quay lại</button><button class="big grow" id="vf-go">Lưu</button></div>`);
+ priceInput($("#vf-p")); $("#vf-x").onclick=back;
+ $("#vf-go").onclick=async()=>{ const name=$("#vf-n").value.trim(), pr=num($("#vf-p").value); if(!name) return toast("Nhập tên size",1);
+  try{ if(v) await post(`/api/v1/webpos/mini13/variants/${v.id}/edit`,{branch_id:B(),name,price_delta:pr,is_active:$("#vf-a").checked});
+   else await post(`/api/v1/webpos/admin/products/${p.id}/variants`,{branch_id:B(),name,price_delta:pr});
+   S.choices={}; haptic("ok"); back(); }catch(e){ toast(e.message,1); } };
+}
+function groupForm(p,g,back){
+ sheet(`<div class="title">Sửa nhóm</div>
+  <label class="f">Tên nhóm</label><input id="gf-n" value="${esc(g.name)}">
+  <label class="chk"><input type="checkbox" id="gf-req" ${g.min_select>0?"checked":""}> Bắt buộc chọn</label>
+  <label class="f">Được chọn tối đa mấy lựa chọn</label><input id="gf-max" inputmode="numeric" value="${g.max_select}">
+  <div class="sub">1 = chỉ chọn 1 (VD mức đường). Topping thường cho chọn nhiều (VD 5).</div>
+  <div class="row" style="margin-top:12px"><button class="ghost" id="gf-x">← Quay lại</button><button class="big grow" id="gf-go">Lưu</button></div>
+  <button class="ghost" id="gf-del" style="width:100%;margin-top:10px;color:var(--bad);border-color:var(--bad)">Xóa nhóm này</button>`);
+ $("#gf-x").onclick=back;
+ $("#gf-go").onclick=async()=>{ const mx=Math.max(1,num($("#gf-max").value));
+  try{ await post(`/api/v1/webpos/mini13/option-groups/${g.id}/edit`,{branch_id:B(),name:$("#gf-n").value.trim(),min_select:$("#gf-req").checked?1:0,max_select:mx}); S.choices={}; haptic("ok"); back(); }catch(e){ toast(e.message,1); } };
+ $("#gf-del").onclick=async()=>{ if(!confirm(`Xóa nhóm ${g.name} khỏi món ${p.name}?`)) return;
+  try{ await post(`/api/v1/webpos/mini13/option-groups/${g.id}/delete`,{branch_id:B()}); S.choices={}; toast("Đã xóa nhóm"); back(); }catch(e){ toast(e.message,1); } };
+}
+function optionForm(g,o,back){
+ sheet(`<div class="title">${o?"Sửa":"Thêm"} lựa chọn · ${esc(g.name)}</div>
+  <label class="f">Tên (VD: Trân châu đen, Ít đá)</label><input id="of-n" value="${esc(o?o.name:"")}">
+  <label class="f">Giá cộng thêm (đồng, 0 nếu miễn phí)</label><input id="of-p" inputmode="numeric" value="${o?Math.round(o.price_delta).toLocaleString("vi-VN"):""}">
+  ${F("warehouse")&&WHI?`<label class="f">Trừ nguyên liệu khi bán (tùy chọn)</label>${ingSel("of-i",o?o.ingredient_id:0)}
+   <label class="f">Lượng trừ cho 1 phần</label><input id="of-q" inputmode="decimal" value="${o&&o.ing_qty?fq(o.ing_qty):""}" placeholder="VD 30">`:""}
+  ${o?`<label class="chk"><input type="checkbox" id="of-a" ${o.is_active?"checked":""}> Đang bán (bỏ chọn = tạm hết)</label>`:""}
+  <div class="row" style="margin-top:12px"><button class="ghost" id="of-x">← Quay lại</button><button class="big grow" id="of-go">Lưu</button></div>`);
+ priceInput($("#of-p")); $("#of-x").onclick=back;
+ $("#of-go").onclick=async()=>{ const name=$("#of-n").value.trim(), pr=num($("#of-p").value); if(!name) return toast("Nhập tên",1);
+  const ing=$("#of-i")?Number($("#of-i").value):null, q=$("#of-q")?dec($("#of-q").value):null;
+  if(ing && !(q>0)) return toast("Nhập lượng nguyên liệu trừ cho 1 phần",1);
+  try{ let id=o&&o.id;
+   if(!o) id=(await post(`/api/v1/webpos/admin/option-groups/${g.id}/options`,{branch_id:B(),name,price_delta:pr})).data.id;
+   const body={branch_id:B()}; if(o){ body.name=name; body.price_delta=pr; body.is_active=$("#of-a").checked; }
+   if(ing!==null && (ing || (o&&o.ingredient_id))){ body.ingredient_id=ing; body.ing_qty=ing?q:null; }
+   if(Object.keys(body).length>1) await post(`/api/v1/webpos/mini13/options/${id}/edit`,body);
+   S.choices={}; haptic("ok"); back(); }catch(e){ toast(e.message,1); } };
+}
+function copyGroupForm(p,g,back){
+ const others=(S.menu||[]).filter(x=>x.id!==p.id);
+ sheet(`<div class="title">Chép nhóm “${esc(g.name)}”</div><div class="sub">Chọn các món dùng chung nhóm này (giá + nguyên liệu chép theo). Món đã có nhóm cùng tên sẽ bỏ qua.</div>
+  <label class="chk"><input type="checkbox" id="cg-all"> Chọn tất cả</label>
+  <div style="max-height:45vh;overflow:auto">${others.map(x=>`<label class="chk"><input type="checkbox" data-cp="${x.id}"> ${esc(x.name)} <span class="sub">${esc(x.category_name||"")}</span></label>`).join("")}</div>
+  <div class="row" style="margin-top:12px"><button class="ghost" id="cg-x">← Quay lại</button><button class="big grow" id="cg-go">Chép</button></div>`);
+ $("#cg-x").onclick=back; $("#cg-all").onchange=e=>$$("[data-cp]").forEach(c=>c.checked=e.target.checked);
+ $("#cg-go").onclick=async()=>{ const ids=$$("[data-cp]").filter(c=>c.checked).map(c=>Number(c.dataset.cp)); if(!ids.length) return toast("Chọn món",1);
+  try{ const r=(await post(`/api/v1/webpos/mini13/option-groups/${g.id}/copy`,{branch_id:B(),product_ids:ids})).data; S.choices={};
+   haptic("ok"); toast(`Đã chép sang ${r.copied} món${r.skipped?`, bỏ qua ${r.skipped}`:""}`); back(); }catch(e){ toast(e.message,1); } };
+}
+
+/* ---- công thức món (API cũ warehouse/recipes + recipes/publish) ---- */
+async function recipeSheet(p){
+ let all; try{ [all]=await Promise.all([api(`/api/v1/webpos/warehouse/recipes?branch_id=${B()}`).then(r=>r.data||[]), whIngredients(true)]); }catch(e){ return toast(e.message,1); }
+ const cur=all.find(x=>x.product.id===p.id && (!x.recipe || !x.recipe.variant_id));
+ let rows=(cur&&cur.items||[]).map(i=>({ing:i.ingredient_id, q:Number(i.quantity)}));
+ if(!WHI.length) return sheet(`<div class="title">Công thức · ${esc(p.name)}</div><div class="sub">Chưa có nguyên liệu. Vào Quản lý → 🥫 Nguyên liệu để thêm trước.</div>`);
+ const draw=()=>{
+  sheet(`<div class="title">Công thức · ${esc(p.name)}</div><div class="sub">Lượng nguyên liệu cho 1 phần. Khi gửi bếp / tính tiền, kho tự trừ. Thiếu hàng vẫn bán được, kho báo đỏ.</div>
+   ${rows.map((r,i)=>`<div class="row" style="margin-top:8px">${ingSel("rc-i"+i,r.ing).replace('<option value="0">— không trừ kho —</option>','<option value="0">— chọn —</option>')}<input id="rc-q${i}" inputmode="decimal" style="width:80px" value="${r.q||""}" placeholder="lượng"><button class="ghost" data-rd="${i}">✕</button></div>`).join("")}
+   <button class="ghost" id="rc-add" style="width:100%;margin-top:10px">＋ Thêm nguyên liệu</button>
+   ${cur&&cur.cost?`<div class="sub" style="margin-top:8px">Giá vốn ước tính 1 phần: <b>${money(cur.cost.total_cost)}</b>${cur.cost.complete_cost?"":" (thiếu giá vài nguyên liệu)"}</div>`:""}
+   <button class="big" id="rc-go" style="margin-top:12px">Lưu công thức</button>`);
+  const snap=()=>{ rows=rows.map((r,i)=>({ing:Number($("#rc-i"+i).value), q:dec($("#rc-q"+i).value)})); };
+  $("#rc-add").onclick=()=>{ snap(); rows.push({ing:0,q:0}); draw(); };
+  $$("[data-rd]").forEach(b=>b.onclick=()=>{ snap(); rows.splice(Number(b.dataset.rd),1); draw(); });
+  $("#rc-go").onclick=async()=>{ snap(); const it=rows.filter(r=>r.ing&&r.q>0);
+   if(!it.length) return toast("Chọn nguyên liệu và lượng",1);
+   try{ await post(`/api/v1/webpos/warehouse/recipes/publish?branch_id=${B()}`,{product_id:p.id,reason:"Sửa trên Mini App",
+     items:it.map(r=>({ingredient_id:r.ing,quantity:r.q,unit_id:WHI.find(x=>x.id===r.ing).unit_id||undefined,waste_percent:0}))});
+    haptic("ok"); toast("Đã lưu công thức"); closeSheet(); }catch(e){ toast(e.message,1); } };
+ };
+ if(!rows.length) rows.push({ing:0,q:0});
+ draw();
+}
+
+/* ---- kho nguyên liệu (API cũ warehouse/*) ---- */
+const WH={tab:"all"};
+async function renderWh(seg){
+ const [ov,ms]=await Promise.all([api(`/api/v1/webpos/warehouse/overview?branch_id=${B()}`), api(`/api/v1/webpos/warehouse/master?branch_id=${B()}`)]);
+ const o=ov.data, units=ms.data.units||[]; WH.units=units; WH.list=o.ingredients||[]; WHI=null;
+ const cls=i=>i.stock_status==="OUT"?"out":i.stock_status==="LOW"?"low":"";
+ const list=WH.list.filter(i=>WH.tab==="all"||cls(i)).sort((a,b)=>a.name.localeCompare(b.name,"vi"));
+ const auto=(o.recent_transactions||[]).filter(t=>t.reference_type==="POS13_AUTO_TOPUP");
+ const TT={IN:"Nhập",OUT:"Bán",ADJUST:"Kiểm kê",OPENING_BALANCE:"Tồn đầu"};
+ $("#main").innerHTML=seg+`<div class="card"><b>🥫 Kho nguyên liệu</b><div class="sub">Nhập hàng → bán theo công thức tự trừ → kiểm kê cuối ngày. Giá trị tồn: <b>${money(o.summary.inventory_value)}</b></div>
+   <div class="row" style="margin-top:10px"><button class="big grow" id="wh-in">＋ Nhập hàng</button><button class="ghost" id="wh-new">＋ Nguyên liệu</button></div></div>
+  ${auto.length?`<div class="card" style="background:#fff4e6"><b>⚠️ Bán vượt tồn</b><div class="sub">${auto.length} lần bán lúc kho không đủ (máy đã tự bù để không chặn bán). Nên nhập hàng / kiểm kê lại.</div></div>`:""}
+  <div class="seg" id="wh-tab"><button data-w="all" class="${WH.tab==="all"?"on":""}">Tất cả (${WH.list.length})</button><button data-w="low" class="${WH.tab==="low"?"on":""}">Sắp hết / hết (${o.summary.low_stock_count})</button></div>
+  <div class="card">${list.map(i=>`<button class="arow wl ${cls(i)}" data-wi="${i.id}" style="width:100%"><span class="grow">${esc(i.name)}${Number(i.low_stock_quantity)>0?`<div class="sub">báo khi ≤ ${fq(i.low_stock_quantity)} ${unitVi(i.base_unit)}</div>`:""}</span><span class="q">${fq(i.quantity)} ${unitVi(i.base_unit)}</span></button>`).join("")||'<div class="sub">Chưa có nguyên liệu. Bấm ＋ Nguyên liệu.</div>'}</div>
+  <div class="card"><b>Nhập / xuất gần đây</b>${(o.recent_transactions||[]).slice(0,15).map(t=>`<div class="wl"><span class="grow">${esc(t.ingredient_name)}<div class="sub">${TT[t.transaction_type]||t.transaction_type}${t.reference_type==="POS13_AUTO_TOPUP"?" (tự bù)":t.reference_type==="POS_ORDER_ITEM_OPTION"?" (topping)":""} · ${new Date(t.created_at).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"})}</div></span><span class="q">${Number(t.base_quantity)>0?"+":""}${fq(t.base_quantity)} ${unitVi(t.unit_code)}</span></div>`).join("")||'<div class="sub">Chưa có.</div>'}</div>`;
+ $$("#wh-tab button").forEach(b=>b.onclick=()=>{ WH.tab=b.dataset.w; showAdmin(); });
+ $("#wh-new").onclick=()=>whIngForm();
+ $("#wh-in").onclick=()=>whInForm(null);
+ $$("[data-wi]").forEach(b=>b.onclick=()=>whIngMenu(WH.list.find(i=>i.id===Number(b.dataset.wi))));
+}
+function whIngForm(){
+ const U=(WH.units||[]).filter(u=>["G","ML","CAI","CHAI","KG","L","MUONG"].includes(u.code));
+ sheet(`<div class="title">Thêm nguyên liệu</div>
+  <label class="f">Tên</label><input id="wf-n" placeholder="VD: Trà đen, Sữa đặc, Trân châu, Ly nhựa">
+  <label class="f">Đơn vị tính tồn kho</label><select id="wf-u">${U.map(u=>`<option value="${u.id}">${unitVi(u.code)}</option>`).join("")}</select>
+  <div class="sub">Nên chọn đơn vị nhỏ (g, ml, cái) để công thức ghi chính xác. VD: bao trà 1 kg → nhập 1000 g.</div>
+  <label class="f">Báo sắp hết khi còn dưới (tùy chọn)</label><input id="wf-l" inputmode="decimal" placeholder="VD 500">
+  <button class="big" id="wf-go" style="margin-top:12px">Lưu</button>`);
+ $("#wf-go").onclick=async()=>{ const name=$("#wf-n").value.trim(); if(!name) return toast("Nhập tên",1);
+  try{ const r=(await post(`/api/v1/webpos/warehouse/ingredients?branch_id=${B()}`,{name,sku:"",base_unit_id:Number($("#wf-u").value),ingredient_type:"raw"})).data;
+   const low=dec($("#wf-l").value); if(low>0) await post(`/api/v1/webpos/warehouse/ingredients/${r.id}/stock-setting?branch_id=${B()}`,{low_stock_quantity:low,target_stock_quantity:null});
+   WHI=null; closeSheet(); haptic("ok"); toast(`Đã thêm ${name}`); showAdmin(); }catch(e){ toast(e.message,1); } };
+}
+function whIngMenu(i){
+ sheet(`<div class="title">${esc(i.name)}</div><div class="sub">Tồn: <b>${fq(i.quantity)} ${unitVi(i.base_unit)}</b>${Number(i.average_unit_cost)>0?` · giá vốn ${money(i.average_unit_cost)}/${unitVi(i.base_unit)}`:""}</div>
+  <button class="opt" id="wm-in">＋ Nhập hàng</button><button class="opt" id="wm-cnt">📋 Kiểm kê (nhập tồn thực tế)</button><button class="opt" id="wm-low">🔔 Mức báo sắp hết</button>`);
+ $("#wm-in").onclick=()=>whInForm(i); $("#wm-cnt").onclick=()=>whCountForm(i);
+ $("#wm-low").onclick=()=>{ sheet(`<div class="title">Báo sắp hết · ${esc(i.name)}</div><label class="f">Báo khi tồn ≤ (${unitVi(i.base_unit)})</label><input id="wl-v" inputmode="decimal" value="${fq(i.low_stock_quantity||0)}"><button class="big" id="wl-go" style="margin-top:12px">Lưu</button>`);
+  $("#wl-go").onclick=async()=>{ try{ await post(`/api/v1/webpos/warehouse/ingredients/${i.id}/stock-setting?branch_id=${B()}`,{low_stock_quantity:dec($("#wl-v").value),target_stock_quantity:null}); closeSheet(); toast("Đã lưu"); showAdmin(); }catch(e){ toast(e.message,1); } }; };
+}
+function whInForm(i){
+ const L=(WH.list||[]).slice().sort((a,b)=>a.name.localeCompare(b.name,"vi"));
+ if(!L.length) return toast("Thêm nguyên liệu trước",1);
+ sheet(`<div class="title">Nhập hàng</div>
+  <label class="f">Nguyên liệu</label><select id="wi-i">${L.map(x=>`<option value="${x.id}" ${i&&i.id===x.id?"selected":""}>${esc(x.name)} (${unitVi(x.base_unit)})</option>`).join("")}</select>
+  <label class="f">Số lượng nhập (<span id="wi-u"></span>)</label><input id="wi-q" inputmode="decimal" placeholder="VD 1000">
+  <label class="f">Tổng tiền hàng (đồng)</label><input id="wi-t" inputmode="numeric" placeholder="VD 250000">
+  <div class="sub" id="wi-avg"></div>
+  <label class="f">Ghi chú / số hóa đơn (tùy chọn)</label><input id="wi-n">
+  <button class="big" id="wi-go" style="margin-top:12px">Nhập kho</button>`);
+ const cur=()=>L.find(x=>x.id===Number($("#wi-i").value)), upd=()=>{ $("#wi-u").textContent=unitVi(cur().base_unit); const q=dec($("#wi-q").value), t=num($("#wi-t").value); $("#wi-avg").textContent=q>0&&t>0?`≈ ${money(t/q)} / ${unitVi(cur().base_unit)}`:""; };
+ priceInput($("#wi-t")); $("#wi-i").onchange=upd; $("#wi-q").oninput=upd; $("#wi-t").addEventListener("input",upd); upd();
+ $("#wi-go").onclick=async()=>{ const x=cur(), q=dec($("#wi-q").value), t=num($("#wi-t").value);
+  if(!(q>0)) return toast("Nhập số lượng",1); if(!(t>0)) return toast("Nhập tổng tiền để tính giá vốn",1);
+  const b=$("#wi-go"); b.classList.add("loading");
+  try{ const d=(await post(`/api/v1/webpos/warehouse/purchase-drafts?branch_id=${B()}`,{ingredient_id:x.id,unit_id:x.base_unit_id,quantity:q,unit_price:Math.round(t/q*10000)/10000,supplier_id:null,invoice_no:$("#wi-n").value.trim(),note:"Mini App"})).data;
+   await post(`/api/v1/webpos/warehouse/purchase-drafts/${d.id||d.draft_id||d.purchase_draft_id}/confirm?branch_id=${B()}`);
+   closeSheet(); haptic("ok"); toast(`Đã nhập ${fq(q)} ${unitVi(x.base_unit)} ${x.name}`); showAdmin(); }catch(e){ toast(e.message,1); b.classList.remove("loading"); } };
+}
+function whCountForm(i){
+ sheet(`<div class="title">Kiểm kê · ${esc(i.name)}</div><div class="sub">Máy đang ghi: ${fq(i.quantity)} ${unitVi(i.base_unit)}. Nhập số đếm thực tế, máy tự ghi chênh lệch.</div>
+  <label class="f">Tồn thực tế (${unitVi(i.base_unit)})</label><input id="wc-q" inputmode="decimal">
+  <label class="f">Lý do</label><input id="wc-r" value="Kiểm kê cuối ngày">
+  <button class="big" id="wc-go" style="margin-top:12px">Lưu kiểm kê</button>`);
+ $("#wc-go").onclick=async()=>{ const v=$("#wc-q").value.trim(); if(v==="") return toast("Nhập tồn thực tế",1);
+  try{ await post(`/api/v1/webpos/warehouse/stock-count?branch_id=${B()}`,{request_id:rid(),ingredient_id:i.id,actual_quantity:dec(v),reason:$("#wc-r").value.trim()||"Kiểm kê"});
+   closeSheet(); haptic("ok"); toast("Đã lưu kiểm kê"); showAdmin(); }catch(e){ toast(e.message,1); } };
+}
+
+/* ---- khách thân thiết (API cũ crm/*) ---- */
+const CR={q:""};
+async function renderCrm(seg){
+ const [ov,cs,ls]=await Promise.all([api(`/api/v1/webpos/crm/overview?branch_id=${B()}`), api(`/api/v1/webpos/crm/customers?branch_id=${B()}&search=${encodeURIComponent(CR.q)}`), api(`/api/v1/webpos/crm/loyalty/settings?branch_id=${B()}`).catch(()=>({data:null}))]);
+ const o=ov.data, L=ls.data, list=cs.data||[];
+ $("#main").innerHTML=seg+`<div class="card"><b>👥 Khách thân thiết</b><div class="sub">${o.customers} khách · ${fq(o.outstanding_points)} điểm đang giữ${L?` · ${money(L.earn_amount_per_point)} = 1 điểm, 1 điểm = ${money(L.point_value)}`:""}</div>
+   <div class="row" style="margin-top:10px"><button class="big grow" id="cr-new">＋ Thêm khách</button><button class="ghost" id="cr-set">⚙️ Tích điểm</button></div></div>
+  <div class="srch"><input id="cr-q" type="search" placeholder="🔍 Tìm tên / số điện thoại" value="${esc(CR.q)}"></div>
+  <div class="card">${list.map(c=>`<button class="arow" data-cu="${c.id}" style="width:100%"><span class="grow">${esc(c.full_name)}<div class="sub">${esc(c.phone||"")} · ${c.paid_order_count||0} lần mua · ${money(c.lifetime_sales)}</div></span><span class="pr">${fq(c.points_balance)} đ.</span></button>`).join("")||'<div class="sub">Chưa có khách.</div>'}</div>`;
+ const q=$("#cr-q"); q.onchange=()=>{ CR.q=q.value.trim(); showAdmin(); };
+ $("#cr-new").onclick=()=>crmNewForm(()=>{ closeSheet(); showAdmin(); });
+ $("#cr-set").onclick=()=>{ if(!L) return toast("Không đọc được cài đặt",1);
+  sheet(`<div class="title">Cài đặt tích điểm</div>
+   <label class="f">Mỗi bao nhiêu đồng được 1 điểm</label><input id="ls-e" inputmode="numeric" value="${Math.round(L.earn_amount_per_point).toLocaleString("vi-VN")}">
+   <label class="f">1 điểm trừ được bao nhiêu đồng</label><input id="ls-v" inputmode="numeric" value="${Math.round(L.point_value).toLocaleString("vi-VN")}">
+   <label class="f">Dùng tối thiểu (điểm)</label><input id="ls-m" inputmode="numeric" value="${L.min_redeem_points}">
+   <label class="f">Trừ tối đa % hóa đơn</label><input id="ls-p" inputmode="numeric" value="${L.max_redeem_percent}">
+   <button class="big" id="ls-go" style="margin-top:12px">Lưu</button>`);
+  priceInput($("#ls-e")); priceInput($("#ls-v"));
+  $("#ls-go").onclick=async()=>{ try{ await patch(`/api/v1/webpos/crm/loyalty/settings?branch_id=${B()}`,{earn_amount_per_point:num($("#ls-e").value),point_value:num($("#ls-v").value),min_redeem_points:num($("#ls-m").value),max_redeem_percent:num($("#ls-p").value)}); closeSheet(); toast("Đã lưu"); showAdmin(); }catch(e){ toast(e.message,1); } }; };
+ $$("[data-cu]").forEach(b=>b.onclick=()=>{ const c=list.find(x=>x.id===Number(b.dataset.cu));
+  sheet(`<div class="title">${esc(c.full_name)}</div><div class="sub">${esc(c.phone||"")} · ${fq(c.points_balance)} điểm · đã mua ${money(c.lifetime_sales)}</div>
+   <label class="f">Cộng / trừ điểm tay (số âm để trừ)</label><input id="cp-n" inputmode="numeric" placeholder="VD 10 hoặc -5"><label class="f">Lý do</label><input id="cp-r" value="Điều chỉnh tay">
+   <button class="big" id="cp-go" style="margin-top:12px">Lưu điểm</button>`);
+  $("#cp-go").onclick=async()=>{ const n=parseInt($("#cp-n").value,10); if(!n) return toast("Nhập số điểm",1);
+   try{ await post(`/api/v1/webpos/crm/customers/${c.id}/points?branch_id=${B()}`,{points_change:n,reason:$("#cp-r").value.trim()||"Điều chỉnh tay",request_id:rid()}); closeSheet(); toast("Đã lưu"); showAdmin(); }catch(e){ toast(e.message,1); } }; });
+}
+function crmNewForm(after, phone){
+ sheet(`<div class="title">Thêm khách</div><label class="f">Số điện thoại</label><input id="cn-p" inputmode="tel" value="${esc(phone||"")}">
+  <label class="f">Tên khách</label><input id="cn-n" placeholder="VD: Chị Lan">
+  <button class="big" id="cn-go" style="margin-top:12px">Lưu khách</button>`);
+ $("#cn-go").onclick=async()=>{ const p=$("#cn-p").value.replace(/\s/g,""), n=$("#cn-n").value.trim(); if(!n) return toast("Nhập tên",1);
+  try{ const r=(await post(`/api/v1/webpos/crm/customers?branch_id=${B()}`,{full_name:n,phone:p||null})).data; haptic("ok"); toast(`Đã thêm ${n}`); after(r); }catch(e){ toast(e.message,1); } };
+}
+/* gắn khách vào bàn đang mở + dùng điểm (điểm tự cộng khi tính tiền xong) */
+async function crmTableSheet(sa){
+ const look=async ph=>{ const r=(await api(`/api/v1/webpos/crm/customers?branch_id=${B()}&search=${encodeURIComponent(ph)}`)).data||[]; return r; };
+ sheet(`<div class="title">Khách thân thiết · ${esc(S.cur.name)}</div><div class="sub">Gắn khách vào bàn: tính tiền xong tự cộng điểm.</div>
+  <div class="row" style="margin-top:8px"><input id="ct-p" inputmode="tel" placeholder="Số điện thoại khách" class="grow"><button class="big" id="ct-f" style="width:auto;padding:10px 14px">Tìm</button></div><div id="ct-r"></div>`);
+ const show=list=>{ $("#ct-r").innerHTML=list.map(c=>`<div class="card" style="margin-top:8px"><b>${esc(c.full_name)}</b> <span class="sub">${esc(c.phone||"")} · ${fq(c.points_balance)} điểm</span>
+   <div class="row" style="margin-top:6px"><button class="big grow" data-ca="${c.id}" style="padding:9px">Gắn vào bàn</button>${Number(c.points_balance)>0?`<button class="ghost" data-cpu="${c.id}">Dùng điểm</button>`:""}</div></div>`).join("")
+   ||`<div class="sub" style="margin-top:8px">Chưa có khách số này.</div><button class="ghost" id="ct-new" style="width:100%;margin-top:6px">＋ Thêm khách mới</button>`;
+  if($("#ct-new")) $("#ct-new").onclick=()=>crmNewForm(c=>{ crmTableSheet(sa); attach(c.id); }, $("#ct-p").value.trim());
+  $$("[data-ca]").forEach(b=>b.onclick=()=>attach(Number(b.dataset.ca)));
+  $$("[data-cpu]").forEach(b=>b.onclick=async()=>{ const c=list.find(x=>x.id===Number(b.dataset.cpu)); const n=parseInt(prompt(`Dùng bao nhiêu điểm? (đang có ${fq(c.points_balance)})`, String(Math.floor(c.points_balance)))||"0",10); if(!n) return;
+   try{ await attach(c.id,true); const det=(await api(`/api/v1/webpos/mini/sessions/${sa.session_id}/detail`)).data; const od=(det.orders||[]).filter(o=>!["cancelled","void","paid"].includes(o.status)&&o.items.length).pop();
+    if(!od) return toast("Bàn chưa có món",1);
+    await post(`/api/v1/webpos/crm/orders/${od.id}/points?branch_id=${B()}`,{points:n,request_id:rid()}); closeSheet(); haptic("ok"); toast(`Đã trừ ${n} điểm vào bill`); await reloadTable(); }catch(e){ toast(e.message,1); } }); };
+ const attach=async(cid,quiet)=>{ try{ await post(`/api/v1/webpos/crm/sessions/${sa.session_id}/customer?branch_id=${B()}`,{customer_id:cid}); if(!quiet){ closeSheet(); haptic("ok"); toast("Đã gắn khách vào bàn"); } }catch(e){ if(!quiet) toast(e.message,1); else throw e; } };
+ $("#ct-f").onclick=async()=>{ const ph=$("#ct-p").value.trim(); if(ph.length<3) return toast("Nhập số điện thoại",1); try{ show(await look(ph)); }catch(e){ toast(e.message,1); } };
+}
+
 function renderAdminTables(seg){
  const tbs=(AD.layout.tables||[]).slice().sort(byName);
  $("#main").innerHTML=seg+`<div class="row" style="margin-bottom:10px"><button class="big grow" id="ad-addt">＋ Thêm bàn</button></div>
@@ -1536,6 +1794,7 @@ async function renderSettings(seg){
    <div class="row"><button class="big grow" id="tg-save">Lưu</button><button class="ghost" id="tg-test">Gửi thử ngay</button></div>
    <pre id="tg-prev" class="hide" style="white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.45;background:var(--bg);padding:10px;border-radius:10px;margin:10px 0 0"></pre></div>
   `;
+ [["qr_order","#st-qr"],["kitchen","#st-k"],["report_tg","#tg-save"]].forEach(([k,id])=>{ if(!F(k)){ const c=$(id)&&$(id).closest(".card"); if(c) c.style.display="none"; } });  /* THIP_POS13_V1 */
  $("#tg-save").onclick=async()=>{
   const chat=$("#tg-chat").value.trim(), [h,m]=($("#tg-time").value||"23:00").split(":").map(Number);
   if(!chat) return toast("Nhập chat id",1);

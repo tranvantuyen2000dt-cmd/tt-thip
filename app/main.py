@@ -25,6 +25,9 @@ from app.pos_admin import router as pos_admin_router  # THIP_POS_MODEL_V1
 app.include_router(pos_admin_router)
 from app.pos_print_wt32 import router as pos_print_wt32_router  # THIP_PRINT_WT32_V1
 app.include_router(pos_print_wt32_router)
+from app.pos13_ext import router as pos13_router, Pos13FeatureGuard  # THIP_POS13_V1
+app.include_router(pos13_router)
+app.add_middleware(Pos13FeatureGuard)
 # Legacy actor_user_id routes disabled
 
 @app.get("/health")

@@ -201,6 +201,8 @@ def sys_store_create(payload: StoreCreate, request: Request):
                      {"b": bid, "st": STATION[model], "u": user["user_id"]})
         conn.execute(text("""INSERT INTO pos_print_settings(branch_id,receipt_width_mm,receipt_auto_open,kitchen_mode,updated_by)
                              VALUES(:b,80,true,'BROWSER',:u)"""), {"b": bid, "u": user["user_id"]})
+        conn.execute(text("""INSERT INTO restaurant_tables(branch_id,name,code,qr_token,status)
+                             VALUES(:b,'Mang đi','TAKEAWAY',replace(gen_random_uuid()::text,'-',''),'available')"""), {"b": bid})  # THIP_POS13_V1
         if n_tab:
             conn.execute(text("""INSERT INTO restaurant_tables(branch_id,name,code,qr_token,status)
                                  SELECT :b,'Bàn '||g,:c||'-B'||g,replace(gen_random_uuid()::text,'-',''),'available'

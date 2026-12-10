@@ -120,6 +120,7 @@ function show(){ $$(".tabs button").forEach(b=>b.classList.toggle("on",b.dataset
 /* ---------- danh sách quán ---------- */
 async function showStores(){
  try{ S.stores=(await api(A+"/stores")).data||[]; }catch(e){ return toast(e.message,1); }
+ try{ S.feat=(await api(A+"/features")).data; }catch(e){ S.feat=null; }  /* THIP_POS13_V1 */
  const act=S.stores.filter(s=>s.status==="active");
  $("#main").innerHTML=`<div class="kpi"><div>Quán đang chạy<b>${act.length}/${S.stores.length}</b></div>
    <div>Bill hôm nay<b>${S.stores.reduce((a,s)=>a+Number(s.today_bills||0),0)}</b></div>
@@ -135,10 +136,25 @@ function drawList(){
  $("#st-list").innerHTML=list.map(s=>{ const m=MODEL[s.business_model];
   return `<div class="card st ${s.status==="active"?"":"off"}" data-s="${s.id}"><img class="slogo" src="/api/v1/guest/logo/branch/${s.branch_id}.png" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'slogo',textContent:'${m?m[0]:"🏪"}',style:'display:flex;align-items:center;justify-content:center;font-size:26px'}))" alt="">
   <div class="grow"><div class="row"><b class="grow">${esc(s.name)}</b><span class="sub">${esc(s.code)}</span></div>
-   <div>${m?`<span class="tag ${m[2]}">${m[0]} ${m[1]}</span>`:`<span class="tag">Chưa chọn mô hình</span>`}<span class="tag">${PAY[s.pay_mode]||""}</span>${s.status==="active"?"":'<span class="tag lock">ĐANG KHÓA</span>'}</div>
+   <div>${m?`<span class="tag ${m[2]}">${m[0]} ${m[1]}</span>`:`<span class="tag">Chưa chọn mô hình</span>`}<span class="tag">${PAY[s.pay_mode]||""}</span>${planTag(s.id)}${s.status==="active"?"":'<span class="tag lock">ĐANG KHÓA</span>'}</div>
    <div class="sub" style="margin-top:4px">Hôm nay ${money(s.today_sales)} · ${s.today_bills} bill · ${s.tables} bàn · ${s.products} món · ${s.staff} tài khoản · bán gần nhất ${dt(s.last_order_at)}</div></div></div>`; }).join("")
   ||`<div class="card sub" style="text-align:center">Không có quán khớp</div>`;
  $$("[data-s]").forEach(c=>c.onclick=()=>storeSheet(S.stores.find(s=>s.id===Number(c.dataset.s))));
+}
+
+/* ---------- THIP_POS13_V1: gói tính năng ---------- */
+const PLAN_VI={BASIC:"Cơ bản",STANDARD:"Tiêu chuẩn",FULL:"Đầy đủ",CUSTOM:"Tùy chỉnh"};
+function planOf(id){ return S.feat && S.feat.stores[id] || null; }
+function planTag(id){ const p=planOf(id); return p?`<span class="tag">📦 ${PLAN_VI[p.plan]||p.plan}</span>`:""; }
+function planFeats(plan){ const p=(S.feat&&S.feat.plans||[]).find(x=>x.key===plan); const o={}; (S.feat?S.feat.features:[]).forEach(f=>o[f.key]=!!(p&&p.features.includes(f.key))); return o; }
+/* hộp chọn gói + công tắc từng tính năng; trả hàm lấy {plan, features} */
+function featBox(el, plan, feats){
+ const st={plan, feats:{...feats}};
+ const draw=()=>{ el.innerHTML=`<div class="seg">${["BASIC","STANDARD","FULL","CUSTOM"].map(k=>`<button data-pl="${k}" class="${st.plan===k?"on":""}">${PLAN_VI[k]}</button>`).join("")}</div>
+   ${(S.feat?S.feat.features:[]).map(f=>`<label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin-top:8px"><input type="checkbox" data-fk="${f.key}" ${st.feats[f.key]?"checked":""}><span><b>${esc(f.name)}</b><div class="sub">${esc(f.desc)}</div></span></label>`).join("")}`;
+  el.querySelectorAll("[data-pl]").forEach(b=>b.onclick=()=>{ st.plan=b.dataset.pl; if(st.plan!=="CUSTOM") st.feats=planFeats(st.plan); draw(); });
+  el.querySelectorAll("[data-fk]").forEach(c=>c.onchange=()=>{ st.feats[c.dataset.fk]=c.checked; st.plan="CUSTOM"; draw(); }); };
+ draw(); return ()=>({plan:st.plan, features:st.feats});
 }
 
 /* ---------- tạo quán ---------- */
@@ -160,8 +176,10 @@ function createSheet(){
    <label class="f">Họ tên chủ quán</label><input id="c-owner">
    <label class="f">SĐT chủ quán (không bắt buộc, đăng nhập được bằng số này)</label><input id="c-ophone" inputmode="tel">
    <label class="f">PIN (6–12 số)</label><input id="c-pin" inputmode="numeric" maxlength="12"></div>
+  ${S.feat?`<div class="card" style="margin-top:12px"><b>7. Gói tính năng</b><div class="sub">Chọn gói theo giá đã chốt với quán; bật/tắt lẻ từng mục được (gói Tùy chỉnh). Đổi lại lúc nào cũng được.</div><div id="c-feat"></div></div>`:""}
   <div class="sub">Quán mới không có menu: chủ quán tự thêm món, bàn, nhân viên, logo, ngân hàng trong Mini App → Quản lý.</div>
   <div style="height:10px"></div><button class="big" id="c-go">Tạo quán</button>`);
+ const getFeat=S.feat? featBox($("#c-feat"),"STANDARD",planFeats("STANDARD")) : null;
  const draw=()=>{ $$("#c-model button").forEach(b=>b.classList.toggle("on",b.dataset.m===f.model)); $$("#c-pay button").forEach(b=>b.classList.toggle("on",b.dataset.p===f.pay));
   const c=$("#c-code").value.toUpperCase().replace(/[^A-Z0-9]/g,"");
   $("#c-codes").innerHTML=c?`Mã đăng nhập: chủ quán <code>${esc(c)}</code> · bếp <code>${esc(c)}B01</code> · thu ngân <code>${esc(c)}TN01</code> · phục vụ <code>${esc(c)}PV01</code>`:`Nhập tên quán, mã tự gợi ý.`; };
@@ -177,7 +195,9 @@ function createSheet(){
    address:$("#c-addr").value,phone:$("#c-phone").value,owner_name:$("#c-owner").value,owner_phone:$("#c-ophone").value,pin:$("#c-pin").value.trim()};
   if(!/^\d{6,12}$/.test(b.pin)) throw new Error("PIN 6–12 chữ số");
   if(!confirm(`Tạo ${MODEL[f.model][1].toUpperCase()} "${b.name}" mã ${b.code}, ${b.tables} bàn, ${PAY[f.pay].toLowerCase()}?`)) return;
-  const r=(await post(A+"/stores",b)).data; handover(r, b.pin); show();
+  const r=(await post(A+"/stores",b)).data;
+  if(getFeat){ try{ await post(`${A}/stores/${r.store_id}/features`,getFeat()); }catch(e){ toast("Đã tạo quán nhưng chưa lưu được gói: "+e.message,1); } }
+  handover(r, b.pin); show();
  });
 }
 function handText(r,pin){ return `🏪 ${r.name} (${MODEL[r.business_model][1]})
@@ -202,6 +222,8 @@ function storeSheet(s){
   <label class="f">Địa chỉ</label><input id="e-addr" value="${esc(s.address||"")}">
   <label class="f">SĐT quán</label><input id="e-phone" value="${esc(s.contact_phone||"")}" inputmode="tel">
   <div style="height:10px"></div><button class="big" id="e-save">Lưu thay đổi</button>
+  ${S.feat?`<div class="card" style="margin-top:12px"><b>📦 Gói & tính năng</b><div class="sub">Tắt tính năng: mục đó ẩn khỏi app của quán và máy chủ chặn luôn. Dữ liệu cũ giữ nguyên, bật lại là dùng tiếp.</div><div id="e-feat"></div>
+   <div style="height:8px"></div><button class="big" id="e-feat-go">Lưu gói</button></div>`:""}
   <div class="card" style="margin-top:12px"><b>Chủ quán ${esc(s.code)}</b><div class="sub">Quên PIN: đặt PIN mới, chủ quán bị đăng xuất khỏi mọi máy.</div>
    <div class="row" style="margin-top:8px"><input id="e-pin" inputmode="numeric" placeholder="PIN mới 6–12 số" maxlength="12"><button class="ghost" id="e-pin-go" style="flex:none">Đặt PIN</button></div></div>
   <div class="row"><a class="ghost grow" style="text-align:center;text-decoration:none;border-radius:12px" href="/pos/mini" target="_blank">📱 Mở Mini App</a>
@@ -211,6 +233,8 @@ function storeSheet(s){
  $$("#e-model button").forEach(b=>b.onclick=()=>{ f.model=b.dataset.m; draw(); });
  $$("#e-pay button").forEach(b=>b.onclick=()=>{ f.pay=b.dataset.p; draw(); }); draw();
  $("#x").onclick=closeSheet;
+ if(S.feat){ const p=planOf(s.id)||{plan:"FULL",features:planFeats("FULL")}, getF=featBox($("#e-feat"),p.plan,p.features);
+  $("#e-feat-go").onclick=()=>busy($("#e-feat-go"),async()=>{ const v=getF(); const r=(await post(`${A}/stores/${s.id}/features`,v)).data; S.feat.stores[s.id]=r; toast(`Đã lưu gói ${PLAN_VI[r.plan]}`); drawList(); }); }
  $("#e-save").onclick=()=>busy($("#e-save"),async()=>{
   const b={name:$("#e-name").value,address:$("#e-addr").value,phone:$("#e-phone").value,pay_mode:f.pay}; if(f.model) b.business_model=f.model;
   await patch(`${A}/stores/${s.id}`,b); toast("Đã lưu"); closeSheet(); show(); });
@@ -221,7 +245,7 @@ function storeSheet(s){
  $("#e-lock").onclick=()=>busy($("#e-lock"),async()=>{ const lock=s.status==="active";
   if(!confirm(lock?`KHÓA quán ${s.name}? Mọi tài khoản của quán bị đăng xuất và không đăng nhập được.`:`Mở lại quán ${s.name}?`)) return;
   const r=(await post(`${A}/stores/${s.id}/status`,{active:!lock})).data; toast(lock?`Đã khóa ${r.users} tài khoản`:`Đã mở lại ${r.users} tài khoản`); closeSheet(); show(); });
- const ACT={STORE_CREATE:"Tạo quán",STORE_EDIT:"Sửa thông tin",STORE_LOCK:"Khóa quán",STORE_UNLOCK:"Mở lại quán",OWNER_PIN:"Đặt PIN chủ quán"};
+ const ACT={STORE_CREATE:"Tạo quán",STORE_EDIT:"Sửa thông tin",STORE_LOCK:"Khóa quán",STORE_UNLOCK:"Mở lại quán",OWNER_PIN:"Đặt PIN chủ quán",STORE_FEATURES:"Đổi gói tính năng"};
  api(`${A}/stores/${s.id}/log`).then(d=>{ const el=$("#e-log"); if(el) el.innerHTML=(d.data||[]).map(l=>`<div>${dt(l.created_at)} · ${ACT[l.action]||esc(l.action)} · ${esc(l.user_name||"")}</div>`).join("")||"Chưa có"; }).catch(()=>{});
 }
 
